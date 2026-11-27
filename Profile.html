@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <base target="_top">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script>const SCRIPT_URL = "<?= scriptUrl ?>";</script>
+  <?!= include('Stylesheet'); ?>
+</head>
+
+<body class="bg-white">
+  <!-- TOP NAVBAR (NO SIDEBAR) -->
+  <header class="top-navbar shadow-sm">
+    <div class="d-flex align-items-center">
+      <button onclick="goBack()" class="btn btn-sm btn-outline-secondary me-2 border-0 text-dark" title="Return to previous screen">
+        <i class="fa-solid fa-arrow-left fs-6"></i>
+      </button>
+      <img src="https://lh3.googleusercontent.com/d/1L7qFiom6D4UmSry7d8yrSqtI89UfA-xg" class="header-logo me-2" alt="Logo">
+      <span class="navbar-title fw-bold text-dark">Final Pay Monitoring</span>
+    </div>
+
+    <div class="ms-auto d-flex align-items-center gap-2">
+      <button id="profileLoader" class="btn btn-sm btn-navbar-loader status-synced" type="button" disabled title="All data synced" style="display:none;">
+        <i class="fa-solid fa-circle-check text-success"></i>
+        <span class="small fw-medium">Synced</span>
+      </button>
+      <button onclick="handleLogout()" class="btn btn-outline-danger btn-sm">
+        <i class="fa-solid fa-right-from-bracket me-1"></i>Logout
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT CONTAINER (NO SIDEBAR) -->
+  <main class="container py-4 profile-container">
+    <!-- HEADER -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <div class="d-flex align-items-center gap-2">
+        <h4 class="fw-bold mb-0 text-dark">My Profile</h4>
+        <span class="badge bg-light text-secondary border px-2 py-1 small" id="heroRoleBadge">Staff</span>
+        <span class="badge bg-light text-success border px-2 py-1 small" id="heroStatusBadge">Active</span>
+      </div>
+      <button type="button" onclick="goBack()" class="btn btn-sm btn-outline-secondary">
+        <i class="fa-solid fa-arrow-left me-1"></i>Back
+      </button>
+    </div>
+
+    <hr class="my-4 border-secondary-subtle">
+
+    <form id="profileForm" onsubmit="event.preventDefault(); handleSaveProfile();">
+      <!-- PROFILE PICTURE (CENTERED CIRCLE) -->
+      <div class="d-flex flex-column align-items-center justify-content-center mb-4">
+        <div class="profile-avatar-wrapper">
+          <div id="profileAvatarContainer" class="profile-avatar-circle" onclick="document.getElementById('profilePicInput').click()" title="Click to upload profile picture">
+            <img id="profilePicImg" src="" alt="Profile Picture" class="profile-avatar-img" style="display:none;">
+            <div id="profilePicPlaceholder" class="profile-avatar-placeholder">
+              <i class="fa-solid fa-user"></i>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm profile-avatar-cam-btn shadow-sm" onclick="document.getElementById('profilePicInput').click()" title="Upload photo">
+            <i class="fa-solid fa-camera"></i>
+          </button>
+        </div>
+        <input type="file" id="profilePicInput" accept="image/png, image/jpeg, image/webp" style="display:none;" onchange="handleProfilePicSelected(event)">
+        <div class="d-flex align-items-center gap-2 mt-2">
+          <button type="button" class="btn btn-sm btn-link text-decoration-none text-secondary p-0 small" onclick="document.getElementById('profilePicInput').click()">
+            <i class="fa-solid fa-cloud-arrow-up me-1"></i>Upload Photo
+          </button>
+          <span id="removePicDivider" class="text-muted small" style="display:none;">•</span>
+          <button type="button" id="removePicBtn" class="btn btn-sm btn-link text-decoration-none text-danger p-0 small" onclick="handleRemoveProfilePic()" style="display:none;">
+            Remove
+          </button>
+        </div>
+      </div>
+
+      <hr class="my-4 border-secondary-subtle">
+
+      <!-- SECTION 1: ACCOUNT INFORMATION -->
+      <div class="mb-2">
+        <h6 class="fw-bold text-dark mb-3">Account Information</h6>
+        
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold text-secondary">Full Name <span class="text-danger">*</span></label>
+            <input type="text" id="profFullName" class="form-control" placeholder="Full Name" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold text-secondary">Email Address</label>
+            <input type="email" id="profEmail" class="form-control" placeholder="Email Address">
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold text-secondary">Assigned Site / Project</label>
+            <input type="text" id="profSite" class="form-control" placeholder="Site / Project">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold text-secondary">System Username</label>
+            <div class="input-group">
+              <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-lock"></i></span>
+              <input type="text" id="profUsername" class="form-control bg-light" readonly>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <hr class="my-4 border-secondary-subtle">
+
+      <!-- SECTION 2: SECURITY & PASSWORD -->
+      <div class="mb-2">
+        <h6 class="fw-bold text-dark mb-3">Security & Password</h6>
+
+        <div class="row g-3">
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold text-secondary">Current Password</label>
+            <div class="input-group">
+              <input type="password" id="profCurrentPass" class="form-control" placeholder="Current Password">
+              <button class="btn btn-outline-secondary" type="button" onclick="togglePasswordVisibility('profCurrentPass', this)" title="Show/Hide">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold text-secondary">New Password</label>
+            <div class="input-group">
+              <input type="password" id="profNewPass" class="form-control" placeholder="New Password">
+              <button class="btn btn-outline-secondary" type="button" onclick="togglePasswordVisibility('profNewPass', this)" title="Show/Hide">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold text-secondary">Confirm New Password</label>
+            <div class="input-group">
+              <input type="password" id="profConfirmPass" class="form-control" placeholder="Confirm New Password">
+              <button class="btn btn-outline-secondary" type="button" onclick="togglePasswordVisibility('profConfirmPass', this)" title="Show/Hide">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NOTIFICATION ALERT BOX -->
+      <div id="profileAlert" class="mt-3" style="display:none"></div>
+
+      <hr class="my-4 border-secondary-subtle">
+
+      <!-- ACTION BUTTONS -->
+      <div class="d-flex justify-content-between align-items-center">
+        <button type="button" onclick="goBack()" class="btn btn-outline-secondary px-3">
+          <i class="fa-solid fa-arrow-left me-1"></i> Cancel & Return
+        </button>
+        <button type="submit" id="saveProfileBtn" class="btn btn-primary px-4 fw-bold">
+          <i class="fa-solid fa-floppy-disk me-1"></i> Save Changes
+        </button>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    const roleDisplayMap = {
+      'Admin': 'Administrator',
+      'HR': 'HR Head Office',
+      'HR Site': 'HR Site',
+      'Approval': 'Reviewer',
+      'Payroll': 'Payroll Department',
+      'Accounting': 'Accounting Department',
+      'Viewer': 'Viewer'
+    };
+
+    function initNavbarStatusIndicator(loaderId) {
+      const el = document.getElementById(loaderId);
+      if (!el) return;
+
+      function updateStatus() {
+        const isHidden = el.style.display === 'none';
+        if (isHidden) {
+          el.innerHTML = '<i class="fa-solid fa-circle-check text-success"></i><span class="small fw-medium">Synced</span>';
+          el.title = 'All data synced';
+          el.classList.add('status-synced');
+          el.classList.remove('status-syncing');
+        } else {
+          el.innerHTML = '<span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span><span class="small fw-medium">Syncing...</span>';
+          el.title = 'Syncing data...';
+          el.classList.add('status-syncing');
+          el.classList.remove('status-synced');
+        }
+      }
+
+      try {
+        const observer = new MutationObserver(function(mutations) {
+          for (let i = 0; i < mutations.length; i++) {
+            if (mutations[i].attributeName === 'style') {
+              updateStatus();
+              break;
+            }
+          }
+        });
+        observer.observe(el, { attributes: true, attributeFilter: ['style'] });
+      } catch (e) {
+        console.warn("Status indicator observer init error:", e);
+      }
+      updateStatus();
+    }
+
+    let stagedProfilePic = null;
+    let picMarkedForRemoval = false;
+
+    function renderAvatarDisplay(photoUrl) {
+      const imgEl = document.getElementById('profilePicImg');
+      const placeholderEl = document.getElementById('profilePicPlaceholder');
+      const removeBtn = document.getElementById('removePicBtn');
+      const removeDivider = document.getElementById('removePicDivider');
+
+      if (photoUrl) {
+        imgEl.src = photoUrl;
+        imgEl.style.display = 'block';
+        placeholderEl.style.display = 'none';
+        if (removeBtn) removeBtn.style.display = 'inline-block';
+        if (removeDivider) removeDivider.style.display = 'inline-block';
+      } else {
+        imgEl.src = '';
+        imgEl.style.display = 'none';
+        placeholderEl.style.display = 'flex';
+        if (removeBtn) removeBtn.style.display = 'none';
+        if (removeDivider) removeDivider.style.display = 'none';
+      }
+    }
+
+    function handleProfilePicSelected(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      if (!file.type.match(/^image\/(png|jpeg|jpg|webp)$/i)) {
+        showAlert('danger', 'Please select a valid image file (PNG, JPG, JPEG, WebP).');
+        event.target.value = '';
+        return;
+      }
+
+      if (file.size > 3 * 1024 * 1024) {
+        showAlert('danger', 'Image size must be less than 3 MB.');
+        event.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        stagedProfilePic = {
+          name: file.name,
+          type: file.type,
+          data: e.target.result
+        };
+        picMarkedForRemoval = false;
+        renderAvatarDisplay(e.target.result);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function handleRemoveProfilePic() {
+      stagedProfilePic = null;
+      picMarkedForRemoval = true;
+      const input = document.getElementById('profilePicInput');
+      if (input) input.value = '';
+      renderAvatarDisplay('');
+    }
+
+    window.onload = function() {
+      initNavbarStatusIndicator('profileLoader');
+      const savedUser = localStorage.getItem('pertServ_User');
+      const savedRole = localStorage.getItem('pertServ_Role');
+      if (!savedUser || !savedRole) {
+        redirectToLogin();
+        return;
+      }
+
+      // Fast initial fill from localStorage
+      const cachedFullName = localStorage.getItem('pertServ_FullName') || savedUser;
+      const cachedEmail = localStorage.getItem('pertServ_Email') || '';
+      const cachedSite = localStorage.getItem('pertServ_Site') || '';
+      const cachedAvatar = localStorage.getItem('pertServ_Avatar') || '';
+
+      document.getElementById('profUsername').value = savedUser;
+      document.getElementById('profFullName').value = cachedFullName;
+      document.getElementById('profEmail').value = cachedEmail;
+      document.getElementById('profSite').value = cachedSite;
+      renderAvatarDisplay(cachedAvatar);
+
+      updateHeroDisplay({
+        username: savedUser,
+        fullName: cachedFullName,
+        role: savedRole,
+        status: 'Active',
+        site: cachedSite,
+        lastLogin: 'Current Session'
+      });
+
+      // Fetch fresh details from Google Spreadsheet
+      loadFreshProfile(savedUser);
+    };
+
+    function loadFreshProfile(username) {
+      document.getElementById('profileLoader').style.display = 'inline-block';
+      google.script.run
+        .withSuccessHandler(data => {
+          document.getElementById('profileLoader').style.display = 'none';
+          if (!data) return;
+
+          document.getElementById('profFullName').value = data.fullName || '';
+          document.getElementById('profEmail').value = data.email || '';
+          document.getElementById('profSite').value = data.site || '';
+
+          // Update cached values
+          if (data.fullName) localStorage.setItem('pertServ_FullName', data.fullName);
+          if (data.email) localStorage.setItem('pertServ_Email', data.email);
+          if (data.site) localStorage.setItem('pertServ_Site', data.site);
+
+          if (data.photoUrl) {
+            localStorage.setItem('pertServ_Avatar', data.photoUrl);
+            if (!stagedProfilePic && !picMarkedForRemoval) {
+              renderAvatarDisplay(data.photoUrl);
+            }
+          } else if (!stagedProfilePic && !picMarkedForRemoval) {
+            localStorage.removeItem('pertServ_Avatar');
+            renderAvatarDisplay('');
+          }
+
+          updateHeroDisplay(data);
+        })
+        .withFailureHandler(err => {
+          document.getElementById('profileLoader').style.display = 'none';
+          console.warn("Could not load fresh profile:", err);
+        })
+        .getUserProfile(username);
+    }
+
+    function redirectToLogin() {
+      navigateToPage('login');
+    }
+
+    function updateHeroDisplay(data) {
+      const nameEl = document.getElementById('heroFullName');
+      if (nameEl) nameEl.innerText = data.fullName || data.username || 'Staff Member';
+
+      const userEl = document.getElementById('heroUsername');
+      if (userEl) userEl.innerText = data.username || '-';
+
+      const roleBadge = document.getElementById('heroRoleBadge');
+      if (roleBadge) {
+        roleBadge.innerText = roleDisplayMap[data.role] || data.role || 'Staff';
+        if (data.role === 'Admin') {
+          roleBadge.className = 'badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1 small';
+        } else {
+          roleBadge.className = 'badge bg-light text-secondary border px-2 py-1 small';
+        }
+      }
+      
+      const isInactive = (data.status || '').toLowerCase() === 'inactive';
+      const statusBadge = document.getElementById('heroStatusBadge');
+      if (statusBadge) {
+        if (isInactive) {
+          statusBadge.className = 'badge bg-secondary-subtle text-secondary border px-2 py-1 small';
+          statusBadge.innerHTML = '<i class="fa-solid fa-circle-xmark me-1 text-danger"></i>Inactive';
+        } else {
+          statusBadge.className = 'badge bg-success-subtle text-success border border-success-subtle px-2 py-1 small';
+          statusBadge.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i>Active';
+        }
+      }
+
+      const siteEl = document.getElementById('heroSite');
+      if (siteEl) siteEl.innerText = data.site || 'General Staff';
+
+      const lastLoginEl = document.getElementById('heroLastLogin');
+      if (lastLoginEl) lastLoginEl.innerText = (data.lastLogin && data.lastLogin !== '-') ? data.lastLogin : 'Active now';
+
+      const avatarEl = document.getElementById('heroAvatarIcon');
+      if (avatarEl && data.role === 'Admin') {
+        avatarEl.className = 'fa-solid fa-user-shield text-warning';
+      }
+    }
+
+    function handleSaveProfile() {
+      const username = localStorage.getItem('pertServ_User');
+      if (!username) { redirectToLogin(); return; }
+
+      const fullName = document.getElementById('profFullName').value.trim();
+      const email = document.getElementById('profEmail').value.trim();
+      const site = document.getElementById('profSite').value.trim();
+      const currentPass = document.getElementById('profCurrentPass').value;
+      const newPass = document.getElementById('profNewPass').value;
+      const confirmPass = document.getElementById('profConfirmPass').value;
+
+      if (!fullName) {
+        showAlert('danger', 'Full Name is required.');
+        return;
+      }
+
+      // If user wants to change password
+      if (newPass || confirmPass || currentPass) {
+        if (!currentPass) {
+          showAlert('danger', 'Please enter your Current Password to set a new password.');
+          return;
+        }
+        if (!newPass) {
+          showAlert('danger', 'Please enter the New Password.');
+          return;
+        }
+        if (newPass !== confirmPass) {
+          showAlert('danger', 'New Password and Confirm Password do not match.');
+          return;
+        }
+        if (newPass.length < 4) {
+          showAlert('danger', 'New Password must be at least 4 characters long.');
+          return;
+        }
+      }
+
+      const btn = document.getElementById('saveProfileBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Saving...';
+      document.getElementById('profileLoader').style.display = 'inline-block';
+
+      const payload = {
+        fullName: fullName,
+        email: email,
+        site: site
+      };
+
+      if (stagedProfilePic) {
+        payload.photo = stagedProfilePic;
+      } else if (picMarkedForRemoval) {
+        payload.removePhoto = true;
+      }
+
+      if (newPass) {
+        payload.pass = newPass;
+        payload.currentPass = currentPass;
+      }
+
+      google.script.run
+        .withSuccessHandler(res => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-floppy-disk me-1"></i> Save Changes';
+          document.getElementById('profileLoader').style.display = 'none';
+
+          if (res.success) {
+            localStorage.setItem('pertServ_FullName', res.fullName || fullName);
+            localStorage.setItem('pertServ_Email', res.email || email);
+            localStorage.setItem('pertServ_Site', res.site || site);
+
+            if (res.photoUrl !== undefined) {
+              if (res.photoUrl) {
+                localStorage.setItem('pertServ_Avatar', res.photoUrl);
+                renderAvatarDisplay(res.photoUrl);
+              } else if (picMarkedForRemoval) {
+                localStorage.removeItem('pertServ_Avatar');
+                renderAvatarDisplay('');
+              }
+              stagedProfilePic = null;
+              picMarkedForRemoval = false;
+            }
+
+            // Clear password fields
+            document.getElementById('profCurrentPass').value = '';
+            document.getElementById('profNewPass').value = '';
+            document.getElementById('profConfirmPass').value = '';
+
+            showAlert('success', '<i class="fa-solid fa-circle-check me-2"></i>' + res.message);
+            updateHeroDisplay({
+              username: username,
+              fullName: res.fullName || fullName,
+              role: localStorage.getItem('pertServ_Role'),
+              status: 'Active',
+              site: res.site || site
+            });
+          } else {
+            showAlert('danger', '<i class="fa-solid fa-triangle-exclamation me-2"></i>' + res.message);
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-floppy-disk me-1"></i> Save Changes';
+          document.getElementById('profileLoader').style.display = 'none';
+          showAlert('danger', 'Error: ' + err.message);
+        })
+        .updateOwnProfile(username, payload);
+    }
+
+    function showAlert(type, message) {
+      const el = document.getElementById('profileAlert');
+      el.className = `alert alert-${type} py-2 small shadow-sm d-block`;
+      el.innerHTML = message;
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function togglePasswordVisibility(inputId, btn) {
+      const input = document.getElementById(inputId);
+      const icon = btn.querySelector('i');
+      if (input.type === 'password') {
+        input.type = 'text';
+        icon.classList.replace('fa-eye', 'fa-eye-slash');
+      } else {
+        input.type = 'password';
+        icon.classList.replace('fa-eye-slash', 'fa-eye');
+      }
+    }
+
+  function navigateToPage(targetPage, extraParams) {
+    extraParams = extraParams || '';
+    let base = window.SCRIPT_URL || (typeof SCRIPT_URL !== 'undefined' ? SCRIPT_URL : '') || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || '';
+    
+    function doNav(urlBase) {
+      if (!urlBase) urlBase = '';
+      let sep = urlBase.includes('?') ? '&' : '?';
+      let fullUrl = urlBase 
+        ? (urlBase + sep + 'page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''))
+        : ('?page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''));
+      
+      const a = document.createElement('a');
+      a.href = fullUrl;
+      a.target = '_top';
+      document.body.appendChild(a);
+      a.click();
+      
+      setTimeout(function() {
+        try {
+          window.top.location.href = fullUrl;
+        } catch (e) {
+          try {
+            window.open(fullUrl, '_top');
+          } catch (e2) {
+            window.location.href = fullUrl;
+          }
+        }
+      }, 50);
+    }
+
+    if (base && base.includes('script.google.com')) {
+      doNav(base);
+    } else if (window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(serverUrl) {
+        if (serverUrl && serverUrl.includes('script.google.com')) {
+          window.SCRIPT_URL = serverUrl;
+          try { localStorage.setItem('pertServ_AppUrl', serverUrl); } catch(e){}
+          doNav(serverUrl);
+        } else {
+          doNav(base);
+        }
+      }).withFailureHandler(function() {
+        doNav(base);
+      }).getScriptUrl();
+    } else {
+      doNav(base);
+    }
+  }
+
+    function goBack() {
+      const urlParams = new URLSearchParams(window.location.search);
+      const from = urlParams.get('from');
+      const role = localStorage.getItem('pertServ_Role');
+
+      let targetPage = 'monitoring';
+      if (from === 'admin' || (role === 'Admin' && from !== 'monitoring')) {
+        targetPage = 'admin';
+      }
+      navigateToPage(targetPage);
+    }
+
+    function handleLogout() {
+      const user = localStorage.getItem('pertServ_User') || 'Unknown';
+      document.getElementById('profileLoader').style.display = 'inline-block';
+      google.script.run
+        .withSuccessHandler(() => {
+          localStorage.removeItem('pertServ_Role');
+          localStorage.removeItem('pertServ_User');
+          localStorage.removeItem('pertServ_FullName');
+          localStorage.removeItem('pertServ_Email');
+          localStorage.removeItem('pertServ_Site');
+          localStorage.removeItem('pertServ_Avatar');
+          navigateToPage('login');
+        })
+        .logoutUser(user);
+    }
+  </script>
+</body>
+
+</html>

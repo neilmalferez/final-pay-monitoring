@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <base target="_top">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <?!= include('Stylesheet'); ?>
+  <style>
+    body {
+      position: relative;
+      overflow-x: hidden;
+      background: #1e293b;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 15px;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: -15px;
+      background:
+        linear-gradient(rgba(15, 23, 42, 0.45), rgba(15, 23, 42, 0.55)),
+        url('https://lh3.googleusercontent.com/d/1QC_JQAD7rCBqaK--DBRXWnn9iiCIGb6Y') center / cover no-repeat;
+      filter: blur(4px);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    .login-container {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .login-card {
+      background: #ffffff;
+      padding: 35px;
+      border-radius: 2px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .login-logo {
+      height: 65px;
+      margin-bottom: 12px;
+    }
+
+    .login-btn {
+      background: #0284c7;
+      border: none;
+      padding: 10px;
+      font-weight: 600;
+      transition: background 0.2s;
+    }
+
+    .login-btn:hover {
+      background: #0369a1;
+    }
+
+    .form-floating > .form-control:focus ~ label {
+      color: #0284c7;
+    }
+
+    .redirect-banner {
+      display: none;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 2px;
+      padding: 15px;
+      text-align: center;
+    }
+
+    .forgot-link {
+      color: #0284c7;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .forgot-link:hover {
+      color: #0369a1;
+      text-decoration: underline;
+    }
+
+    .recovery-hint-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 2px;
+      padding: 10px 12px;
+    }
+
+    .recovery-step-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #0284c7;
+      background: #e0f2fe;
+      padding: 2px 8px;
+      border-radius: 2px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="login-container">
+    <div class="login-card">
+      <div class="text-center mb-4">
+        <img src="https://lh3.googleusercontent.com/d/1L7qFiom6D4UmSry7d8yrSqtI89UfA-xg" class="login-logo" alt="Logo">
+        <h5 class="fw-bold mb-1 text-dark">Final Pay Monitoring</h5>
+        <small class="text-muted">Single Sign-On Portal</small>
+      </div>
+
+      <!-- Auto-redirect banner if already logged in -->
+      <div id="redirectBanner" class="redirect-banner mb-3">
+        <div class="spinner-border spinner-border-sm text-primary me-2"></div>
+        <span class="small fw-semibold text-secondary">Active session detected. Redirecting to your workspace...</span>
+      </div>
+
+      <!-- Main Login Form -->
+      <form id="loginForm" onsubmit="event.preventDefault(); handleLogin();">
+        <div class="mb-3">
+          <label class="small fw-bold text-secondary mb-1">Username</label>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-user"></i></span>
+            <input type="text" id="lUser" class="form-control" placeholder="Enter your username" required autofocus>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <label class="small fw-bold text-secondary mb-0">Password</label>
+            <a href="javascript:void(0)" class="forgot-link small fw-semibold" onclick="openForgotPassword()">Forgot Password?</a>
+          </div>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-lock"></i></span>
+            <input type="password" id="lPass" class="form-control" placeholder="Enter your password" required>
+            <button class="btn btn-outline-secondary" type="button" onclick="togglePassword('lPass', this)" title="Show/Hide">
+              <i class="fa-solid fa-eye"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="loginBtn" class="btn btn-primary login-btn w-100 shadow-sm mt-2">
+          <i class="fa-solid fa-right-to-bracket me-2"></i>Sign In
+        </button>
+      </form>
+
+      <!-- Forgot Password Multi-Step Section -->
+      <div id="forgotPasswordSection" style="display:none;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-key me-1 text-primary"></i>Reset Password</h6>
+          <span id="fpStepBadge" class="recovery-step-badge">Step 1 of 3</span>
+        </div>
+
+        <!-- Step 1: Lookup Account by Username -->
+        <form id="fpStep1Form" onsubmit="event.preventDefault(); handleForgotLookup();">
+          <p class="small text-muted mb-3">Enter your username to find your account.</p>
+          <div class="mb-3">
+            <label class="small fw-bold text-secondary mb-1">Username</label>
+            <div class="input-group">
+              <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-user"></i></span>
+              <input type="text" id="fpUsername" class="form-control" placeholder="Enter your username" required>
+            </div>
+          </div>
+          <button type="submit" id="fpLookupBtn" class="btn btn-primary login-btn w-100 shadow-sm">
+            Continue <i class="fa-solid fa-arrow-right ms-1"></i>
+          </button>
+        </form>
+
+        <!-- Step 2: Verify Registered Email -->
+        <form id="fpStep2Form" style="display:none;" onsubmit="event.preventDefault(); handleForgotVerifyEmail();">
+          <div class="d-flex justify-content-between align-items-center small text-secondary mb-2">
+            <span>Account: <strong id="fpAccountLabel" class="text-dark"></strong></span>
+            <a href="javascript:void(0)" class="forgot-link fw-semibold" onclick="goToForgotStep(1)">Change</a>
+          </div>
+          <div class="recovery-hint-box mb-3">
+            <div class="small fw-bold text-secondary">Verify your registered email</div>
+            <div class="fw-bold font-monospace text-dark small mt-1">
+              <i class="fa-regular fa-envelope me-1 text-primary"></i><span id="fpMaskedEmail"></span>
+            </div>
+            <div class="text-muted mt-1" style="font-size: 0.75rem;">Type the complete email address matching the hint above.</div>
+          </div>
+          <div class="mb-3">
+            <label class="small fw-bold text-secondary mb-1">Email Address</label>
+            <div class="input-group">
+              <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-envelope"></i></span>
+              <input type="email" id="fpEmailInput" class="form-control" placeholder="Enter full email address" required>
+            </div>
+          </div>
+          <button type="submit" id="fpVerifyBtn" class="btn btn-primary login-btn w-100 shadow-sm">
+            <i class="fa-solid fa-circle-check me-2"></i>Verify Email
+          </button>
+        </form>
+
+        <!-- Step 3: Set New Password -->
+        <form id="fpStep3Form" style="display:none;" onsubmit="event.preventDefault(); handleForgotResetPassword();">
+          <div class="alert alert-success py-2 px-3 small mb-3" style="border-radius: 2px;">
+            <i class="fa-solid fa-circle-check me-1"></i>Email verified! Enter your new password below.
+          </div>
+          <div class="mb-3">
+            <label class="small fw-bold text-secondary mb-1">New Password</label>
+            <div class="input-group">
+              <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-lock"></i></span>
+              <input type="password" id="fpNewPass" class="form-control" placeholder="New password (min. 4 characters)" required>
+              <button class="btn btn-outline-secondary" type="button" onclick="togglePassword('fpNewPass', this)" title="Show/Hide">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="small fw-bold text-secondary mb-1">Confirm New Password</label>
+            <div class="input-group">
+              <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-lock"></i></span>
+              <input type="password" id="fpConfirmPass" class="form-control" placeholder="Confirm new password" required>
+              <button class="btn btn-outline-secondary" type="button" onclick="togglePassword('fpConfirmPass', this)" title="Show/Hide">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <button type="submit" id="fpResetBtn" class="btn btn-primary login-btn w-100 shadow-sm">
+            <i class="fa-solid fa-floppy-disk me-2"></i>Update Password
+          </button>
+        </form>
+
+        <div id="fpMsg" class="text-center small mt-3"></div>
+
+        <div class="text-center mt-3">
+          <a href="javascript:void(0)" class="forgot-link small fw-semibold" onclick="closeForgotPassword()">
+            <i class="fa-solid fa-arrow-left me-1"></i>Back to Sign In
+          </a>
+        </div>
+      </div>
+
+      <div id="authMsg" class="text-center small mt-3"></div>
+
+      <div class="text-center mt-4 pt-3 border-top">
+        <small class="text-muted" style="font-size: 0.72rem;">
+          <i class="fa-solid fa-shield-halved me-1 text-secondary"></i>Authorized Personnel Only • Pertserv Inc.
+        </small>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.SCRIPT_URL = "<?= scriptUrl ?>" || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || "";
+    var SCRIPT_URL = window.SCRIPT_URL;
+    if (window.google && google.script && google.script.url) {
+      google.script.url.getLocation(function(loc) {
+        if (loc && loc.url) {
+          var clean = loc.url.split('?')[0].split('#')[0];
+          if (clean && clean.includes('script.google.com')) {
+            window.SCRIPT_URL = clean;
+            SCRIPT_URL = clean;
+            try { localStorage.setItem('pertServ_AppUrl', clean); } catch(e){}
+          }
+        }
+      });
+    }
+
+  function navigateToPage(targetPage, extraParams) {
+    extraParams = extraParams || '';
+    let base = window.SCRIPT_URL || (typeof SCRIPT_URL !== 'undefined' ? SCRIPT_URL : '') || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || '';
+    
+    function doNav(urlBase) {
+      if (!urlBase) urlBase = '';
+      let sep = urlBase.includes('?') ? '&' : '?';
+      let fullUrl = urlBase 
+        ? (urlBase + sep + 'page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''))
+        : ('?page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''));
+      
+      const a = document.createElement('a');
+      a.href = fullUrl;
+      a.target = '_top';
+      document.body.appendChild(a);
+      a.click();
+      
+      setTimeout(function() {
+        try {
+          window.top.location.href = fullUrl;
+        } catch (e) {
+          try {
+            window.open(fullUrl, '_top');
+          } catch (e2) {
+            window.location.href = fullUrl;
+          }
+        }
+      }, 50);
+    }
+
+    if (base && base.includes('script.google.com')) {
+      doNav(base);
+    } else if (window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(serverUrl) {
+        if (serverUrl && serverUrl.includes('script.google.com')) {
+          window.SCRIPT_URL = serverUrl;
+          try { localStorage.setItem('pertServ_AppUrl', serverUrl); } catch(e){}
+          doNav(serverUrl);
+        } else {
+          doNav(base);
+        }
+      }).withFailureHandler(function() {
+        doNav(base);
+      }).getScriptUrl();
+    } else {
+      doNav(base);
+    }
+  }
+
+    window.onload = function() {
+      // Check if user already has an active session
+      const savedRole = localStorage.getItem('pertServ_Role');
+      if (savedRole) {
+        document.getElementById('loginForm').style.display = 'none';
+        const fpSection = document.getElementById('forgotPasswordSection');
+        if (fpSection) fpSection.style.display = 'none';
+        document.getElementById('redirectBanner').style.display = 'block';
+        navigateToWorkspace(savedRole);
+      }
+    };
+
+    function navigateToWorkspace(role) {
+      let targetPage = (role === 'Admin') ? 'admin' : 'monitoring';
+      navigateToPage(targetPage);
+    }
+
+    function togglePassword(inputId, btn) {
+      const input = document.getElementById(inputId);
+      const icon = btn.querySelector('i');
+      if (input.type === 'password') {
+        input.type = 'text';
+        icon.classList.replace('fa-eye', 'fa-eye-slash');
+      } else {
+        input.type = 'password';
+        icon.classList.replace('fa-eye-slash', 'fa-eye');
+      }
+    }
+
+    function handleLogin() {
+      const u = document.getElementById('lUser').value.trim();
+      const p = document.getElementById('lPass').value;
+      const btn = document.getElementById('loginBtn');
+      const msg = document.getElementById('authMsg');
+
+      if (!u || !p) return;
+
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Signing in...';
+      msg.innerHTML = '';
+
+      google.script.run
+        .withSuccessHandler(r => {
+          if (r.success) {
+            localStorage.setItem('pertServ_Role', r.role);
+            localStorage.setItem('pertServ_User', r.username);
+            localStorage.setItem('pertServ_FullName', r.fullName || '');
+            localStorage.setItem('pertServ_Email', r.email || '');
+            localStorage.setItem('pertServ_Site', r.site || '');
+            if (r.photoUrl) {
+              localStorage.setItem('pertServ_Avatar', r.photoUrl);
+            } else {
+              localStorage.removeItem('pertServ_Avatar');
+            }
+            msg.innerHTML = '<span class="text-success fw-bold"><i class="fa-solid fa-circle-check me-1"></i>Login successful! Redirecting...</span>';
+            navigateToWorkspace(r.role);
+          } else {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-2"></i>Sign In';
+            msg.innerHTML = `<span class="text-danger fw-semibold"><i class="fa-solid fa-triangle-exclamation me-1"></i>${r.message}</span>`;
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-2"></i>Sign In';
+          msg.innerHTML = `<span class="text-danger fw-semibold">${err.message}</span>`;
+        })
+        .loginUser(u, p);
+    }
+
+    let fpState = { username: '', maskedEmail: '', resetToken: '' };
+
+    function renderStatusMessage(containerId, type, text) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      container.innerHTML = '';
+      if (!text) return;
+
+      const span = document.createElement('span');
+      const icon = document.createElement('i');
+      if (type === 'success') {
+        span.className = 'text-success fw-semibold';
+        icon.className = 'fa-solid fa-circle-check me-1';
+      } else {
+        span.className = 'text-danger fw-semibold';
+        icon.className = 'fa-solid fa-triangle-exclamation me-1';
+      }
+      span.appendChild(icon);
+      span.appendChild(document.createTextNode(text));
+      container.appendChild(span);
+    }
+
+    function setFpMessage(type, text) {
+      renderStatusMessage('fpMsg', type, text);
+    }
+
+    function resetPasswordField(inputId) {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      input.type = 'password';
+      const btn = input.parentElement ? input.parentElement.querySelector('button') : null;
+      const icon = btn ? btn.querySelector('i') : null;
+      if (icon) {
+        icon.classList.remove('fa-eye-slash');
+        icon.classList.add('fa-eye');
+      }
+    }
+
+    function goToForgotStep(step) {
+      document.getElementById('fpStep1Form').style.display = (step === 1) ? 'block' : 'none';
+      document.getElementById('fpStep2Form').style.display = (step === 2) ? 'block' : 'none';
+      document.getElementById('fpStep3Form').style.display = (step === 3) ? 'block' : 'none';
+      document.getElementById('fpStepBadge').textContent = 'Step ' + step + ' of 3';
+      setFpMessage('', '');
+
+      if (step === 1) {
+        fpState.resetToken = '';
+        setTimeout(() => document.getElementById('fpUsername').focus(), 20);
+      } else if (step === 2) {
+        setTimeout(() => document.getElementById('fpEmailInput').focus(), 20);
+      } else if (step === 3) {
+        setTimeout(() => document.getElementById('fpNewPass').focus(), 20);
+      }
+    }
+
+    function openForgotPassword() {
+      fpState = { username: '', maskedEmail: '', resetToken: '' };
+      renderStatusMessage('authMsg', '', '');
+      setFpMessage('', '');
+
+      const lUserEl = document.getElementById('lUser');
+      document.getElementById('fpUsername').value = lUserEl ? lUserEl.value.trim() : '';
+      document.getElementById('fpEmailInput').value = '';
+      document.getElementById('fpNewPass').value = '';
+      document.getElementById('fpConfirmPass').value = '';
+      resetPasswordField('fpNewPass');
+      resetPasswordField('fpConfirmPass');
+
+      document.getElementById('loginForm').style.display = 'none';
+      document.getElementById('forgotPasswordSection').style.display = 'block';
+      goToForgotStep(1);
+    }
+
+    function closeForgotPassword(prefillUser, successMsg) {
+      fpState = { username: '', maskedEmail: '', resetToken: '' };
+      document.getElementById('fpUsername').value = '';
+      document.getElementById('fpEmailInput').value = '';
+      document.getElementById('fpNewPass').value = '';
+      document.getElementById('fpConfirmPass').value = '';
+      resetPasswordField('fpNewPass');
+      resetPasswordField('fpConfirmPass');
+      setFpMessage('', '');
+
+      document.getElementById('forgotPasswordSection').style.display = 'none';
+      document.getElementById('loginForm').style.display = 'block';
+
+      if (prefillUser) {
+        document.getElementById('lUser').value = prefillUser;
+        document.getElementById('lPass').value = '';
+        resetPasswordField('lPass');
+        setTimeout(() => document.getElementById('lPass').focus(), 20);
+      }
+      renderStatusMessage('authMsg', successMsg ? 'success' : '', successMsg || '');
+    }
+
+    function handleForgotLookup() {
+      const u = document.getElementById('fpUsername').value.trim();
+      const btn = document.getElementById('fpLookupBtn');
+      const defaultHtml = 'Continue <i class="fa-solid fa-arrow-right ms-1"></i>';
+
+      if (!u) {
+        setFpMessage('danger', 'Please enter your username.');
+        return;
+      }
+
+      setFpMessage('', '');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Checking...';
+
+      google.script.run
+        .withSuccessHandler(r => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          if (r && r.success) {
+            fpState.username = r.username;
+            fpState.maskedEmail = r.maskedEmail;
+            fpState.resetToken = '';
+            document.getElementById('fpAccountLabel').textContent = r.username;
+            document.getElementById('fpMaskedEmail').textContent = r.maskedEmail;
+            document.getElementById('fpEmailInput').value = '';
+            goToForgotStep(2);
+          } else {
+            setFpMessage('danger', (r && r.message) ? r.message : 'Unable to locate account.');
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          setFpMessage('danger', err && err.message ? err.message : 'An unexpected error occurred.');
+        })
+        .lookupAccountForReset(u);
+    }
+
+    function handleForgotVerifyEmail() {
+      const email = document.getElementById('fpEmailInput').value.trim();
+      const btn = document.getElementById('fpVerifyBtn');
+      const defaultHtml = '<i class="fa-solid fa-circle-check me-2"></i>Verify Email';
+
+      if (!fpState.username) {
+        goToForgotStep(1);
+        return;
+      }
+      if (!email) {
+        setFpMessage('danger', 'Please enter your registered email address.');
+        return;
+      }
+
+      setFpMessage('', '');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Verifying...';
+
+      google.script.run
+        .withSuccessHandler(r => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          if (r && r.success && r.resetToken) {
+            fpState.resetToken = r.resetToken;
+            document.getElementById('fpNewPass').value = '';
+            document.getElementById('fpConfirmPass').value = '';
+            resetPasswordField('fpNewPass');
+            resetPasswordField('fpConfirmPass');
+            goToForgotStep(3);
+          } else {
+            setFpMessage('danger', (r && r.message) ? r.message : 'Email verification failed.');
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          setFpMessage('danger', err && err.message ? err.message : 'An unexpected error occurred.');
+        })
+        .verifyResetEmail(fpState.username, email);
+    }
+
+    function handleForgotResetPassword() {
+      const newPass = document.getElementById('fpNewPass').value;
+      const confirmPass = document.getElementById('fpConfirmPass').value;
+      const btn = document.getElementById('fpResetBtn');
+      const defaultHtml = '<i class="fa-solid fa-floppy-disk me-2"></i>Update Password';
+
+      if (!fpState.username || !fpState.resetToken) {
+        setFpMessage('danger', 'Your verification session has expired. Please start over.');
+        return;
+      }
+      if (!newPass.trim() || newPass.length < 4) {
+        setFpMessage('danger', 'New password must be at least 4 characters long.');
+        return;
+      }
+      if (newPass !== confirmPass) {
+        setFpMessage('danger', 'New password and confirm password do not match.');
+        return;
+      }
+
+      setFpMessage('', '');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Updating...';
+
+      google.script.run
+        .withSuccessHandler(r => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          if (r && r.success) {
+            closeForgotPassword(fpState.username, r.message);
+          } else {
+            setFpMessage('danger', (r && r.message) ? r.message : 'Unable to update password.');
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = defaultHtml;
+          setFpMessage('danger', err && err.message ? err.message : 'An unexpected error occurred.');
+        })
+        .resetPasswordWithToken(fpState.username, fpState.resetToken, newPass);
+    }
+  </script>
+</body>
+
+</html>

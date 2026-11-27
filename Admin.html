@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <base target="_top">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <?!= include('Stylesheet'); ?>
+  <script>
+    window.SCRIPT_URL = "<?= scriptUrl ?>" || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || "";
+    var SCRIPT_URL = window.SCRIPT_URL;
+    if (window.google && google.script && google.script.url) {
+      google.script.url.getLocation(function(loc) {
+        if (loc && loc.url) {
+          var clean = loc.url.split('?')[0];
+          if (clean && clean.includes('script.google.com')) {
+            window.SCRIPT_URL = clean;
+            SCRIPT_URL = clean;
+            try { localStorage.setItem('pertServ_AppUrl', clean); } catch(e){}
+          }
+        }
+      });
+    }
+  </script>
+</head>
+
+<body>
+
+  <!-- ADMIN PORTAL MAIN CONTENT (hidden initially to prevent flashing) -->
+  <div id="admin-main-content" class="app-layout-wrapper" style="display:none;">
+    <!-- SIDEBAR -->
+    <aside id="admin-sidebar" class="app-sidebar shadow-sm">
+      <!-- SIDEBAR BRAND -->
+      <div class="sidebar-brand-header gap-2">
+        <img src="https://lh3.googleusercontent.com/d/1L7qFiom6D4UmSry7d8yrSqtI89UfA-xg" class="header-logo" alt="Logo"
+          style="width:32px; height:32px;">
+        <span class="fw-bold text-white lh-sm" style="font-size: 0.95rem; letter-spacing: 0.03em;">PERTSERV INC.</span>
+      </div>
+
+      <div class="sidebar-content">
+        <div class="sidebar-section-title">Overview</div>
+        <div class="sidebar-nav">
+          <a class="sidebar-link active" id="tab-btn-dashboard" onclick="switchAdminTab('dashboard')">
+            <i class="fa-solid fa-gauge-high"></i><span>Dashboard</span>
+          </a>
+          <div class="sidebar-section-title mt-2">Administration</div>
+          <a class="sidebar-link" id="tab-btn-users" onclick="switchAdminTab('users')">
+            <i class="fa-solid fa-users-gear"></i><span>User Management</span>
+          </a>
+          <a class="sidebar-link" id="tab-btn-logs" onclick="switchAdminTab('logs')">
+            <i class="fa-solid fa-clock-rotate-left"></i><span>Activity Log</span>
+          </a>
+          <div class="sidebar-divider my-2 border-top"></div>
+          <div class="sidebar-section-title">Navigation</div>
+          <a class="sidebar-link"
+            href="<?= scriptUrl ? (scriptUrl + (scriptUrl.includes('?') ? '&' : '?') + 'page=monitoring') : '?page=monitoring' ?>"
+            target="_top">
+            <i class="fa-solid fa-arrow-left"></i><span>Monitoring App</span>
+          </a>
+        </div>
+
+        <!-- SIDEBAR USER PROFILE AT BOTTOM -->
+        <div class="sidebar-profile" onclick="goToProfile()" role="button" title="View & Edit Profile">
+          <div class="sidebar-avatar">
+            <img id="adminSidebarAvatarImg" src="" alt="Profile Picture" class="sidebar-avatar-img" style="display:none;">
+            <i id="adminSidebarAvatarIcon" class="fa-solid fa-user-shield text-warning"></i>
+          </div>
+          <div class="sidebar-user-info">
+            <div id="adminSidebarFullName" class="sidebar-user-name text-truncate">Admin</div>
+            <div id="adminSidebarRole" class="sidebar-user-role text-truncate">Administrator</div>
+          </div>
+          <i class="fa-solid fa-gear sidebar-profile-icon ms-auto" title="Account Settings"></i>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WRAPPER (NAVBAR + CONTENT) -->
+    <div class="app-main-wrapper">
+      <!-- TOP NAVBAR -->
+      <header class="top-navbar shadow-sm">
+        <div class="d-flex align-items-center">
+          <button id="adminSidebarToggle" class="btn btn-sm btn-outline-secondary me-2 border-0 text-dark" type="button"
+            onclick="toggleSidebar()" title="Toggle Sidebar">
+            <i class="fa-solid fa-bars fs-6"></i>
+          </button>
+          <span class="navbar-title fw-bold text-dark d-flex align-items-center">
+            <i class="fa-solid fa-shield-halved text-warning me-2"></i>Admin Console
+          </span>
+        </div>
+
+        <div class="ms-auto d-flex align-items-center gap-2">
+          <button id="adminLoader" class="btn btn-sm btn-navbar-loader status-synced" type="button" disabled
+            title="All data synced" style="display:none;">
+            <i class="fa-solid fa-circle-check text-success"></i>
+            <span class="small fw-medium">Synced</span>
+          </button>
+          <button onclick="handleAdminLogout()" class="btn btn-outline-danger btn-sm">
+            <i class="fa-solid fa-right-from-bracket me-1"></i>Logout
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTENT AREA -->
+      <main id="admin-content" class="app-content-area">
+        <div class="container-fluid py-3 px-3">
+
+          <!-- DASHBOARD OVERVIEW SECTION -->
+          <div id="section-dashboard">
+            <!-- 3 CLEAN KPI SUMMARY METRIC CARDS -->
+            <div class="row g-3 mb-3">
+              <!-- Total Cases -->
+              <div class="col-12 col-md-4">
+                <div class="app-card p-3 h-100 mb-0">
+                  <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="text-secondary small fw-bold text-uppercase">Separation Cases</span>
+                    <i class="fa-solid fa-folder-tree text-primary fs-5"></i>
+                  </div>
+                  <h3 class="fw-bold mb-1 text-dark" id="dashTotalRecords">0</h3>
+                  <div class="small text-muted d-flex align-items-center gap-1 mt-2">
+                    <span id="dashActiveRecords"
+                      class="badge bg-primary-subtle text-primary border border-primary-subtle">0 In Progress</span>
+                    <span id="dashCompletedRecords"
+                      class="badge bg-success-subtle text-success border border-success-subtle">0 Released</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Total Disbursed Final Pay -->
+              <div class="col-12 col-md-4">
+                <div class="app-card p-3 h-100 mb-0">
+                  <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="text-secondary small fw-bold text-uppercase">Disbursed Final Pay</span>
+                    <i class="fa-solid fa-peso-sign text-success fs-5"></i>
+                  </div>
+                  <h3 class="fw-bold mb-1 text-success" id="dashTotalDisbursed">₱0.00</h3>
+                  <div class="small text-muted mt-2">
+                    <span class="badge bg-success-subtle text-success border border-success-subtle"><i
+                        class="fa-solid fa-circle-check me-1"></i>Released check totals</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Active Staff Accounts -->
+              <div class="col-12 col-md-4">
+                <div class="app-card p-3 h-100 mb-0">
+                  <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="text-secondary small fw-bold text-uppercase">Staff Accounts</span>
+                    <i class="fa-solid fa-users text-warning fs-5"></i>
+                  </div>
+                  <h3 class="fw-bold mb-1 text-dark" id="dashTotalUsers">0</h3>
+                  <div class="small text-muted d-flex align-items-center gap-1 mt-2">
+                    <span id="dashActiveUsers"
+                      class="badge bg-success-subtle text-success border border-success-subtle">0 Active</span>
+                    <span id="dashInactiveUsers"
+                      class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">0 Inactive</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PIPELINE DISTRIBUTION & RECENT ACTIVITY -->
+            <div class="row g-3">
+              <!-- WORKFLOW PIPELINE PROGRESSION -->
+              <div class="col-12 col-lg-7">
+                <div class="app-card mb-0 h-100">
+                  <div
+                    class="app-card-head card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                    <span class="fw-bold small text-secondary text-uppercase"><i
+                        class="fa-solid fa-bars-progress me-1 text-secondary"></i> Separation Workflow Pipeline</span>
+                    <span id="dashPipelineTotalBadge"
+                      class="badge bg-primary-subtle text-primary border border-primary-subtle">0 Total Cases</span>
+                  </div>
+                  <div class="p-3">
+                    <!-- Stage 1: HR Site -->
+                    <div class="mb-3">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i class="fa-solid fa-location-dot me-2 text-secondary"></i>HR
+                          Site</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountSite">0</strong> cases
+                          (<span id="dashPctSite">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarSite" class="progress-bar" role="progressbar"
+                          style="background-color: #0ea5e9; width: 0%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Stage 2: HR Head Office -->
+                    <div class="mb-3">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i class="fa-solid fa-building me-2 text-secondary"></i>HR
+                          Head Office</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountHO">0</strong> cases
+                          (<span id="dashPctHO">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarHO" class="progress-bar" role="progressbar"
+                          style="background-color: #f59e0b; width: 0%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Stage 3: Payroll -->
+                    <div class="mb-3">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i
+                            class="fa-solid fa-calculator me-2 text-secondary"></i>Payroll Computation</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountPayroll">0</strong> cases
+                          (<span id="dashPctPayroll">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarPayroll" class="progress-bar" role="progressbar"
+                          style="background-color: #ef4444; width: 0%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Stage 4: Management Approval -->
+                    <div class="mb-3">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i class="fa-solid fa-stamp me-2 text-secondary"></i>Executive
+                          Approval</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountApproval">0</strong> cases
+                          (<span id="dashPctApproval">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarApproval" class="progress-bar" role="progressbar"
+                          style="background-color: #8b5cf6; width: 0%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Stage 5: Accounting -->
+                    <div class="mb-3">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i
+                            class="fa-solid fa-file-invoice-dollar me-2 text-secondary"></i>Accounting</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountAccounting">0</strong>
+                          cases (<span id="dashPctAccounting">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarAccounting" class="progress-bar" role="progressbar"
+                          style="background-color: #10b981; width: 0%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Stage 6: Completed / Released -->
+                    <div class="mb-1">
+                      <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="fw-medium text-dark"><i
+                            class="fa-solid fa-circle-check me-2 text-secondary"></i>Completed & Released</span>
+                        <span class="text-muted small"><strong class="text-dark" id="dashCountCompleted">0</strong>
+                          cases (<span id="dashPctCompleted">0%</span>)</span>
+                      </div>
+                      <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+                        <div id="dashBarCompleted" class="progress-bar" role="progressbar"
+                          style="background-color: #6366f1; width: 0%"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- RECENT AUDIT ACTIVITY -->
+              <div class="col-12 col-lg-5">
+                <div class="app-card app-card-table mb-0 h-100">
+                  <div
+                    class="app-card-head card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                    <span class="fw-bold small text-secondary text-uppercase"><i
+                        class="fa-solid fa-clock-rotate-left me-1 text-secondary"></i> Recent System Activity</span>
+                    <button class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold small text-primary"
+                      onclick="switchAdminTab('logs')">
+                      View All <i class="fa-solid fa-arrow-right ms-1"></i>
+                    </button>
+                  </div>
+                  <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 admin-table">
+                      <thead>
+                        <tr>
+                          <th style="width: 165px;">Time</th>
+                          <th style="width: 120px;">User</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody id="dashRecentLogsBody">
+                        <tr>
+                          <td colspan="3" class="text-center text-muted py-3">Loading recent activity...</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- LONGEST IN-PROCESS CASES (NEEDS ATTENTION) -->
+            <div class="row g-3 mt-1">
+              <!-- TOP BOTTLENECKS / OLDEST IN-PROCESS CASES -->
+              <div class="col-12">
+                <div class="app-card app-card-table mb-0 h-100">
+                  <div
+                    class="app-card-head card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                    <span class="fw-bold small text-secondary text-uppercase">
+                      <i class="fa-solid fa-triangle-exclamation me-1 text-secondary"></i> Longest In-Process Cases
+                    </span>
+                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Needs Attention</span>
+                  </div>
+                  <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 admin-table">
+                      <thead>
+                        <tr>
+                          <th>Employee Name</th>
+                          <th style="width: 150px;">Current Stage</th>
+                          <th style="width: 140px;">Site / Area</th>
+                          <th style="width: 85px;" class="text-end">Aging</th>
+                        </tr>
+                      </thead>
+                      <tbody id="dashOldestCasesBody">
+                        <tr>
+                          <td colspan="4" class="text-center text-muted py-3">Loading in-process cases...</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- USER MANAGEMENT SECTION -->
+          <div id="section-users" style="display:none">
+            <!-- TOOLBAR / FILTER & SEARCH CARD -->
+            <div class="app-card app-card-head py-3 px-3 mb-3">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 w-100">
+                <!-- SEARCH & FILTERS -->
+                <div class="d-flex align-items-center gap-2 flex-nowrap">
+                  <div class="search-group" style="max-width: 200px;">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="searchUsers" class="form-control form-control-sm"
+                      placeholder="Search accounts..." onkeyup="adminPagination.users.page = 1; filterUsersTable()">
+                  </div>
+                  <select id="filterUserRole" class="form-select form-select-sm" style="width: 135px;"
+                    onchange="adminPagination.users.page = 1; filterUsersTable()">
+                    <option value="">All Roles</option>
+                    <option value="Admin">Admin</option>
+                    <option value="HR">HR Head Office</option>
+                    <option value="HR Site">HR Site</option>
+                    <option value="Payroll">Payroll</option>
+                    <option value="Approval">Reviewer</option>
+                    <option value="Accounting">Accounting</option>
+                    <option value="Viewer">Viewer</option>
+                  </select>
+                  <select id="filterUserStatus" class="form-select form-select-sm" style="width: 115px;"
+                    onchange="adminPagination.users.page = 1; filterUsersTable()">
+                    <option value="">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="resetUserFilters()" title="Reset Filters">
+                    <i class="fa-solid fa-rotate-left"></i>
+                  </button>
+                </div>
+
+                <!-- ACTIONS -->
+                <div class="d-flex align-items-center gap-2 ms-auto">
+                  <button type="button" class="btn btn-primary btn-sm fw-bold shadow-sm"
+                    onclick="openCreateUserModal()">
+                    <i class="fa-solid fa-user-plus me-1"></i> Create New User Account
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- USERS TABLE -->
+            <div class="app-card app-card-table">
+              <div class="app-card-head card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small text-secondary uppercase"><i class="fa-solid fa-users me-1"></i> System Staff
+                  Accounts</span>
+                <span id="userCountBadge" class="badge bg-light text-secondary border">Total Accounts</span>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 admin-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 45px;" class="text-center">#</th>
+                      <th>Account Details</th>
+                      <th style="width: 140px;">System Role</th>
+                      <th style="width: 140px;">Assigned Site</th>
+                      <th style="width: 110px;" class="text-center">Status</th>
+                      <th style="width: 160px;">Last Active</th>
+                      <th style="width: 130px;" class="text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminUserBody"></tbody>
+                </table>
+              </div>
+              <div id="adminUserPagination"
+                class="d-flex justify-content-center align-items-center gap-3 py-2 bg-white border-top"></div>
+            </div>
+          </div>
+
+          <!-- ACTIVITY LOGS SECTION -->
+          <div id="section-logs" style="display:none">
+            <!-- TOOLBAR / FILTER & SEARCH CARD -->
+            <div class="app-card app-card-head py-3 px-3 mb-3">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 w-100">
+                <!-- SEARCH & FILTERS -->
+                <div class="d-flex align-items-center gap-2 flex-nowrap">
+                  <div class="search-group" style="max-width: 220px;">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="searchLogs" class="form-control form-control-sm" placeholder="Search logs..."
+                      onkeyup="adminPagination.logs.page = 1; filterLogsTable()">
+                  </div>
+                  <select id="filterLogAction" class="form-select form-select-sm" style="width: 150px;"
+                    onchange="adminPagination.logs.page = 1; filterLogsTable()">
+                    <option value="">All Actions</option>
+                    <option value="LOGIN">Logins</option>
+                    <option value="USER">User Management</option>
+                    <option value="UPDATE">Updates</option>
+                    <option value="STATUS">Status Changes</option>
+                  </select>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="resetLogFilters()" title="Reset Filters">
+                    <i class="fa-solid fa-rotate-left"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ACTIVITY LOGS TABLE -->
+            <div class="app-card app-card-table">
+              <div class="app-card-head card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small text-secondary uppercase"><i class="fa-solid fa-clock-rotate-left me-1"></i>
+                  System Activity Logs</span>
+                <span id="logCountBadge" class="badge bg-light text-secondary border">Total Logs</span>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 admin-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 50px;" class="text-center">#</th>
+                      <th style="width: 180px;">Time & Date</th>
+                      <th style="width: 150px;">Staff User</th>
+                      <th>Action Performed</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminLogsBody"></tbody>
+                </table>
+              </div>
+              <div id="adminLogsPagination"
+                class="d-flex justify-content-center align-items-center gap-3 py-2 bg-white border-top"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- CREATE USER MODAL -->
+  <div class="modal fade" id="createUserModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content shadow border-0" style="border-radius: 2px;">
+        <div class="modal-header bg-dark text-white py-2">
+          <h6 class="modal-title fw-bold">
+            <i class="fa-solid fa-user-plus text-primary me-2"></i>Create New User Account
+          </h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <form id="registerForm" onsubmit="event.preventDefault(); handleRegister();">
+          <div class="modal-body p-4">
+            <div class="row g-3 mb-3">
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">Full Name <span class="text-danger">*</span></label>
+                <input type="text" id="rFullName" class="form-control form-control-sm" placeholder="e.g. Juan Dela Cruz"
+                  required>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">Email Address</label>
+                <input type="email" id="rEmail" class="form-control form-control-sm"
+                  placeholder="e.g. juan@pertserv.com">
+              </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">Username <span class="text-danger">*</span></label>
+                <input type="text" id="rUser" class="form-control form-control-sm" placeholder="e.g. jdelacruz"
+                  required>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold">Password <span class="text-danger">*</span></label>
+                <input type="text" id="rPass" class="form-control form-control-sm" placeholder="Enter initial password"
+                  required>
+              </div>
+            </div>
+
+            <div class="row g-3">
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">Department / Role <span class="text-danger">*</span></label>
+                <select id="rRole" class="form-select form-select-sm" required>
+                  <option value="HR">HR Head Office</option>
+                  <option value="HR Site">HR Site</option>
+                  <option value="Approval">Reviewer</option>
+                  <option value="Payroll">Payroll Department</option>
+                  <option value="Accounting">Accounting Department</option>
+                  <option value="Viewer">Viewer</option>
+                  <option value="Admin">Administrator</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">Assigned Site / Project</label>
+                <input type="text" id="rSite" class="form-control form-control-sm"
+                  placeholder="e.g. Head Office / Batangas Plant">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">Account Status</label>
+                <select id="rStatus" class="form-select form-select-sm">
+                  <option value="Active" selected>Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer py-2 bg-light">
+            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" id="createAccBtn" class="btn btn-sm btn-primary fw-bold">
+              <i class="fa-solid fa-user-plus me-1"></i> Create User
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- EDIT USER MODAL -->
+  <div class="modal fade" id="editUserModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content shadow border-0" style="border-radius: 2px;">
+        <div class="modal-header bg-dark text-white py-2">
+          <h6 class="modal-title fw-bold"><i class="fa-solid fa-user-pen me-2"></i>Edit Staff Account</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <form id="editUserForm" onsubmit="event.preventDefault(); submitEditUser();">
+          <div class="modal-body">
+            <div class="mb-2">
+              <label class="small fw-bold">Username</label>
+              <input type="text" id="editUserUsername" class="form-control form-control-sm bg-light" readonly>
+            </div>
+            <div class="mb-2">
+              <label class="small fw-bold">Full Name <span class="text-danger">*</span></label>
+              <input type="text" id="editUserFullName" class="form-control form-control-sm" required>
+            </div>
+            <div class="mb-2">
+              <label class="small fw-bold">Email Address</label>
+              <input type="email" id="editUserEmail" class="form-control form-control-sm"
+                placeholder="e.g. user@pertserv.com">
+            </div>
+            <div class="mb-2">
+              <label class="small fw-bold">Assigned Site / Project</label>
+              <input type="text" id="editUserSite" class="form-control form-control-sm"
+                placeholder="e.g. Batangas Project / Head Office">
+            </div>
+            <div class="row g-2 mb-2">
+              <div class="col-6">
+                <label class="small fw-bold">Department / Role</label>
+                <select id="editUserRole" class="form-select form-select-sm" required>
+                  <option value="HR">HR Head Office</option>
+                  <option value="HR Site">HR Site</option>
+                  <option value="Approval">Reviewer</option>
+                  <option value="Payroll">Payroll Department</option>
+                  <option value="Accounting">Accounting Department</option>
+                  <option value="Viewer">Viewer</option>
+                  <option value="Admin">Administrator</option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="small fw-bold">Account Status</label>
+                <select id="editUserStatus" class="form-select form-select-sm">
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+            <div class="mb-1">
+              <label class="small fw-bold">Password <small class="text-muted fw-normal">(leave blank to keep
+                  unchanged)</small></label>
+              <input type="text" id="editUserPass" class="form-control form-control-sm" placeholder="New password">
+            </div>
+          </div>
+          <div class="modal-footer py-2 bg-light">
+            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" id="saveEditUserBtn" class="btn btn-sm btn-primary fw-bold">
+              <i class="fa-solid fa-floppy-disk me-1"></i> Save Changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allUsersData = [];
+    let allLogsData = [];
+    let editModalInstance = null;
+    let createUserModalInstance = null;
+    let adminPagination = {
+      users: { page: 1, pageSize: 20 },
+      logs: { page: 1, pageSize: 20 }
+    };
+    window.SCRIPT_URL = "<?= scriptUrl ?>" || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || "";
+    var SCRIPT_URL = window.SCRIPT_URL;
+    if (window.google && google.script && google.script.url) {
+      google.script.url.getLocation(function(loc) {
+        if (loc && loc.url) {
+          var clean = loc.url.split('?')[0].split('#')[0];
+          if (clean && clean.includes('script.google.com')) {
+            window.SCRIPT_URL = clean;
+            SCRIPT_URL = clean;
+            try { localStorage.setItem('pertServ_AppUrl', clean); } catch(e){}
+          }
+        }
+      });
+    }
+
+  function navigateToPage(targetPage, extraParams) {
+    extraParams = extraParams || '';
+    let base = window.SCRIPT_URL || (typeof SCRIPT_URL !== 'undefined' ? SCRIPT_URL : '') || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || '';
+    
+    function doNav(urlBase) {
+      if (!urlBase) urlBase = '';
+      let sep = urlBase.includes('?') ? '&' : '?';
+      let fullUrl = urlBase 
+        ? (urlBase + sep + 'page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''))
+        : ('?page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''));
+      
+      const a = document.createElement('a');
+      a.href = fullUrl;
+      a.target = '_top';
+      document.body.appendChild(a);
+      a.click();
+      
+      setTimeout(function() {
+        try {
+          window.top.location.href = fullUrl;
+        } catch (e) {
+          try {
+            window.open(fullUrl, '_top');
+          } catch (e2) {
+            window.location.href = fullUrl;
+          }
+        }
+      }, 50);
+    }
+
+    if (base && base.includes('script.google.com')) {
+      doNav(base);
+    } else if (window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(serverUrl) {
+        if (serverUrl && serverUrl.includes('script.google.com')) {
+          window.SCRIPT_URL = serverUrl;
+          try { localStorage.setItem('pertServ_AppUrl', serverUrl); } catch(e){}
+          doNav(serverUrl);
+        } else {
+          doNav(base);
+        }
+      }).withFailureHandler(function() {
+        doNav(base);
+      }).getScriptUrl();
+    } else {
+      doNav(base);
+    }
+  }
+
+    function toggleSidebar() {
+      const sb = document.getElementById('admin-sidebar');
+      if (!sb) return;
+      if (window.innerWidth <= 768) {
+        sb.classList.toggle('show');
+      } else {
+        sb.classList.toggle('collapsed');
+      }
+    }
+
+    function openCreateUserModal() {
+      document.getElementById('registerForm').reset();
+      if (!createUserModalInstance) {
+        createUserModalInstance = new bootstrap.Modal(document.getElementById('createUserModal'));
+      }
+      createUserModalInstance.show();
+    }
+
+    function goToProfile() {
+      navigateToPage('profile', 'from=admin');
+    }
+
+    function initNavbarStatusIndicator(loaderId) {
+      const el = document.getElementById(loaderId);
+      if (!el) return;
+
+      function updateStatus() {
+        const isHidden = el.style.display === 'none';
+        if (isHidden) {
+          el.innerHTML = '<i class="fa-solid fa-circle-check text-success"></i><span class="small fw-medium">Synced</span>';
+          el.title = 'All data synced';
+          el.classList.add('status-synced');
+          el.classList.remove('status-syncing');
+        } else {
+          el.innerHTML = '<span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span><span class="small fw-medium">Syncing...</span>';
+          el.title = 'Syncing data...';
+          el.classList.add('status-syncing');
+          el.classList.remove('status-synced');
+        }
+      }
+
+      try {
+        const observer = new MutationObserver(function (mutations) {
+          for (let i = 0; i < mutations.length; i++) {
+            if (mutations[i].attributeName === 'style') {
+              updateStatus();
+              break;
+            }
+          }
+        });
+        observer.observe(el, { attributes: true, attributeFilter: ['style'] });
+      } catch (e) {
+        console.warn("Status indicator observer init error:", e);
+      }
+      updateStatus();
+    }
+
+    window.onload = function () {
+      const savedRole = localStorage.getItem('pertServ_Role');
+      const savedUser = localStorage.getItem('pertServ_User');
+      const savedFullName = localStorage.getItem('pertServ_FullName');
+      
+      // Strict role check: only authenticated Admin can access this console
+      if (!savedUser || !savedRole) {
+        navigateToPage('login');
+        return;
+      }
+      if (savedRole !== 'Admin') {
+        navigateToPage('monitoring');
+        return;
+      }
+
+      // Role is Admin: reveal page content
+      const adminMain = document.getElementById('admin-main-content');
+      if (adminMain) adminMain.style.display = 'flex';
+
+      const displayName = savedFullName ? `${savedFullName}` : (savedUser || 'Administrator');
+      const adminUserBadge = document.getElementById('displayAdminUser');
+      if (adminUserBadge) {
+        adminUserBadge.innerHTML = `<i class="fa-solid fa-user-shield me-1"></i> ${displayName}`;
+      }
+      const adminSidebarNameEl = document.getElementById('adminSidebarFullName');
+      if (adminSidebarNameEl) {
+        adminSidebarNameEl.innerText = displayName;
+        adminSidebarNameEl.title = displayName;
+      }
+      const adminSidebarRoleEl = document.getElementById('adminSidebarRole');
+      if (adminSidebarRoleEl) {
+        adminSidebarRoleEl.innerText = 'Administrator';
+      }
+      const savedAvatar = localStorage.getItem('pertServ_Avatar') || '';
+      const adminAvatarImg = document.getElementById('adminSidebarAvatarImg');
+      const adminAvatarIcon = document.getElementById('adminSidebarAvatarIcon');
+      if (adminAvatarImg && adminAvatarIcon) {
+        if (savedAvatar) {
+          adminAvatarImg.src = savedAvatar;
+          adminAvatarImg.style.display = 'block';
+          adminAvatarIcon.style.display = 'none';
+        } else {
+          adminAvatarImg.src = '';
+          adminAvatarImg.style.display = 'none';
+          adminAvatarIcon.style.display = 'inline-block';
+        }
+      }
+      if (!savedAvatar && savedUser && window.google && google.script && google.script.run) {
+        google.script.run.withSuccessHandler(function(data) {
+          if (data && data.photoUrl) {
+            localStorage.setItem('pertServ_Avatar', data.photoUrl);
+            const img = document.getElementById('adminSidebarAvatarImg');
+            const icon = document.getElementById('adminSidebarAvatarIcon');
+            if (img && icon) {
+              img.src = data.photoUrl;
+              img.style.display = 'block';
+              icon.style.display = 'none';
+            }
+          }
+        }).getUserProfile(savedUser);
+      }
+      initNavbarStatusIndicator('adminLoader');
+      renderAdminDashboard();
+      renderAdminUsers();
+      renderActivityLogs();
+    };
+
+    function handleAdminLogout() {
+      const user = localStorage.getItem('pertServ_User') || 'Admin';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+      google.script.run
+        .withSuccessHandler(() => {
+          localStorage.removeItem('pertServ_Role');
+          localStorage.removeItem('pertServ_User');
+          localStorage.removeItem('pertServ_FullName');
+          localStorage.removeItem('pertServ_Email');
+          localStorage.removeItem('pertServ_Site');
+          localStorage.removeItem('pertServ_Avatar');
+          navigateToPage('login');
+        })
+        .logoutUser(user);
+    }
+
+    function switchAdminTab(tab) {
+      const isDash = tab === 'dashboard';
+      const isUsers = tab === 'users';
+      const isLogs = tab === 'logs';
+
+      const secDash = document.getElementById('section-dashboard');
+      const secUsers = document.getElementById('section-users');
+      const secLogs = document.getElementById('section-logs');
+
+      if (secDash) secDash.style.display = isDash ? 'block' : 'none';
+      if (secUsers) secUsers.style.display = isUsers ? 'block' : 'none';
+      if (secLogs) secLogs.style.display = isLogs ? 'block' : 'none';
+
+      const btnDash = document.getElementById('tab-btn-dashboard');
+      const btnUsers = document.getElementById('tab-btn-users');
+      const btnLogs = document.getElementById('tab-btn-logs');
+
+      if (btnDash) btnDash.classList.toggle('active', isDash);
+      if (btnUsers) btnUsers.classList.toggle('active', isUsers);
+      if (btnLogs) btnLogs.classList.toggle('active', isLogs);
+
+      if (isDash) {
+        renderAdminDashboard();
+      } else if (isUsers) {
+        if (!allUsersData || allUsersData.length === 0) renderAdminUsers();
+      } else if (isLogs) {
+        if (!allLogsData || allLogsData.length === 0) renderActivityLogs();
+      }
+    }
+
+    function renderAdminDashboard() {
+      const adminUser = localStorage.getItem('pertServ_User') || '';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+      google.script.run
+        .withSuccessHandler(res => {
+          document.getElementById('adminLoader').style.display = 'none';
+          if (!res) return;
+
+          // Populate metric cards
+          const totalRecEl = document.getElementById('dashTotalRecords');
+          if (totalRecEl) totalRecEl.innerText = (res.totalRecords || 0).toLocaleString();
+
+          const activeRecEl = document.getElementById('dashActiveRecords');
+          if (activeRecEl) activeRecEl.innerText = `${(res.activeRecords || 0).toLocaleString()} In Progress`;
+
+          const compRecEl = document.getElementById('dashCompletedRecords');
+          if (compRecEl) compRecEl.innerText = `${(res.completedRecords || 0).toLocaleString()} Released`;
+
+          const totalDisbEl = document.getElementById('dashTotalDisbursed');
+          if (totalDisbEl) totalDisbEl.innerText = '₱' + (res.totalDisbursed || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+          const totalUserEl = document.getElementById('dashTotalUsers');
+          if (totalUserEl) totalUserEl.innerText = (res.totalUsers || 0).toLocaleString();
+
+          const activeUserEl = document.getElementById('dashActiveUsers');
+          if (activeUserEl) activeUserEl.innerText = `${(res.activeUsers || 0).toLocaleString()} Active`;
+
+          const inactiveUserEl = document.getElementById('dashInactiveUsers');
+          if (inactiveUserEl) inactiveUserEl.innerText = `${(res.inactiveUsers || 0).toLocaleString()} Inactive`;
+
+          // Pipeline distribution
+          const pipe = res.statusPipeline || {};
+          const pipeBadge = document.getElementById('dashPipelineTotalBadge');
+          if (pipeBadge) pipeBadge.innerText = `${res.totalRecords || 0} Total Cases`;
+
+          const setStage = (idCount, idPct, idBar, count) => {
+            const c = count || 0;
+            const pct = (res.totalRecords && res.totalRecords > 0) ? Math.round((c / res.totalRecords) * 100) : 0;
+            const elC = document.getElementById(idCount);
+            if (elC) elC.innerText = c;
+            const elP = document.getElementById(idPct);
+            if (elP) elP.innerText = `${pct}%`;
+            const elB = document.getElementById(idBar);
+            if (elB) elB.style.width = `${pct}%`;
+          };
+
+          setStage('dashCountSite', 'dashPctSite', 'dashBarSite', pipe.hrSite);
+          setStage('dashCountHO', 'dashPctHO', 'dashBarHO', pipe.hrOffice);
+          setStage('dashCountPayroll', 'dashPctPayroll', 'dashBarPayroll', pipe.payroll);
+          setStage('dashCountApproval', 'dashPctApproval', 'dashBarApproval', pipe.approval);
+          setStage('dashCountAccounting', 'dashPctAccounting', 'dashBarAccounting', pipe.accounting);
+          setStage('dashCountCompleted', 'dashPctCompleted', 'dashBarCompleted', pipe.completed);
+
+          // Recent audit logs
+          const logTbody = document.getElementById('dashRecentLogsBody');
+          if (logTbody) {
+            const logs = (res.recentLogs || []).slice(0, 6);
+            if (logs.length === 0) {
+              logTbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-3">No activity logs recorded yet.</td></tr>';
+            } else {
+              logTbody.innerHTML = logs.map(l => `
+                <tr>
+                  <td><span class="text-secondary small font-monospace"><i class="fa-regular fa-clock me-1 text-secondary"></i>${l.time || '-'}</span></td>
+                  <td><span class="badge bg-light text-dark border px-2 py-1"><i class="fa-solid fa-user me-1 text-secondary"></i>${l.user || '-'}</span></td>
+                  <td><span class="fw-semibold text-dark text-truncate d-inline-block" style="max-width: 320px;" title="${l.action || ''}">${l.action || '-'}</span></td>
+                </tr>
+              `).join('');
+            }
+          }
+
+          // Longest in-process cases table
+          const aging = res.agingSummary || {};
+          const oldestTbody = document.getElementById('dashOldestCasesBody');
+          if (oldestTbody) {
+            const cases = aging.oldestCases || [];
+            if (cases.length === 0) {
+              oldestTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No active cases recorded.</td></tr>';
+            } else {
+              oldestTbody.innerHTML = cases.map(c => `
+                <tr>
+                  <td><div class="fw-semibold text-dark" title="${c.name}">${c.name}</div></td>
+                  <td><span class="status-badge status-${(c.status || '').replace(/\s/g, '')}">${c.status || '-'}</span></td>
+                  <td><span class="text-secondary small" title="${c.projectArea}">${c.projectArea || '-'}</span></td>
+                  <td class="text-end"><span class="aging-badge">${c.days || 0}d</span></td>
+                </tr>
+              `).join('');
+            }
+          }
+        })
+        .withFailureHandler(err => {
+          document.getElementById('adminLoader').style.display = 'none';
+          console.error("Dashboard load failed:", err);
+        })
+        .getAdminDashboardSummary(adminUser);
+    }
+
+    function renderAdminUsers() {
+      const adminUser = localStorage.getItem('pertServ_User') || '';
+      const tbody = document.getElementById('adminUserBody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm me-2"></div>Loading users...</td></tr>';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+
+      google.script.run
+        .withSuccessHandler(users => {
+          document.getElementById('adminLoader').style.display = 'none';
+          allUsersData = users || [];
+          filterUsersTable(document.getElementById('searchUsers').value);
+        })
+        .withFailureHandler(err => {
+          document.getElementById('adminLoader').style.display = 'none';
+          tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger">Error: ${err.message}</td></tr>`;
+        })
+        .getAllUsers(adminUser);
+    }
+
+    function filterUsersTable(q) {
+      const tbody = document.getElementById('adminUserBody');
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      const searchInput = document.getElementById('searchUsers');
+      const query = (typeof q === 'string' ? q : (searchInput ? searchInput.value : '')).toLowerCase().trim();
+      const roleFilter = (document.getElementById('filterUserRole') ? document.getElementById('filterUserRole').value : '').toLowerCase().trim();
+      const statusFilter = (document.getElementById('filterUserStatus') ? document.getElementById('filterUserStatus').value : '').toLowerCase().trim();
+
+      const filtered = allUsersData.filter(u => {
+        const matchesQuery = !query ||
+          (u.user && u.user.toLowerCase().includes(query)) ||
+          (u.fullName && u.fullName.toLowerCase().includes(query)) ||
+          (u.email && u.email.toLowerCase().includes(query)) ||
+          (u.role && u.role.toLowerCase().includes(query)) ||
+          (u.site && u.site.toLowerCase().includes(query)) ||
+          (u.status && u.status.toLowerCase().includes(query));
+
+        const matchesRole = !roleFilter || (u.role && u.role.toLowerCase() === roleFilter);
+        const matchesStatus = !statusFilter || (u.status && u.status.toLowerCase() === statusFilter);
+
+        return matchesQuery && matchesRole && matchesStatus;
+      });
+
+      const totalItems = filtered.length;
+      const countBadge = document.getElementById('userCountBadge');
+      if (countBadge) countBadge.innerText = `${totalItems} of ${allUsersData.length} Accounts`;
+
+      if (totalItems === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">No matching accounts found.</td></tr>';
+        renderAdminPaginationUI('users', 1, 0, 0, 0, 'adminUserPagination');
+        return;
+      }
+
+      const cfg = adminPagination.users;
+      const totalPages = Math.max(1, Math.ceil(totalItems / cfg.pageSize));
+      if (cfg.page > totalPages) cfg.page = totalPages;
+      if (cfg.page < 1) cfg.page = 1;
+
+      const startIndex = (cfg.page - 1) * cfg.pageSize;
+      const pageItems = filtered.slice(startIndex, startIndex + cfg.pageSize);
+
+      pageItems.forEach((u, idx) => {
+        const index = startIndex + idx;
+        const isMainAdmin = u.user === 'admin';
+        const isInactive = (u.status || '').toLowerCase() === 'inactive';
+        const statusBadge = isInactive
+          ? '<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2 py-1"><i class="fa-solid fa-circle-xmark me-1 text-danger"></i>Inactive</span>'
+          : '<span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1"><i class="fa-solid fa-circle-check me-1"></i>Active</span>';
+
+        tbody.innerHTML += `
+          <tr class="${isInactive ? 'table-light opacity-75' : ''}">
+            <td class="text-center text-muted small font-monospace">${index + 1}</td>
+            <td>
+              <div class="fw-semibold text-dark">${u.fullName || u.user}</div>
+              <div class="small text-secondary d-flex align-items-center gap-2 mt-0.5">
+                <span class="text-muted"><i class="fa-solid fa-at me-0.5 text-secondary"></i>${u.user}</span>
+                ${u.email ? `<span class="text-truncate" style="max-width: 220px;" title="${u.email}"><i class="fa-regular fa-envelope me-1 text-secondary"></i>${u.email}</span>` : ''}
+              </div>
+            </td>
+            <td><span class="badge bg-light text-dark border px-2 py-1 fw-semibold">${u.role}</span></td>
+            <td>
+              ${u.site ? `<span class="badge bg-light text-secondary border"><i class="fa-solid fa-location-dot me-1 text-danger"></i>${u.site}</span>` : '<span class="text-muted small">All Sites</span>'}
+            </td>
+            <td class="text-center">${statusBadge}</td>
+            <td>
+              <div class="small text-secondary font-monospace" title="Created on: ${u.dateCreated || '-'}">
+                <i class="fa-regular fa-clock me-1 text-secondary"></i>${u.lastLogin && u.lastLogin !== '-' ? u.lastLogin : '<span class="text-muted">Never</span>'}
+              </div>
+            </td>
+            <td class="text-center">
+              <div class="btn-group btn-group-sm" role="group">
+                <button class="btn btn-outline-primary" title="Edit Staff Details" onclick="openEditUserModal('${u.user}')">
+                  <i class="fa-solid fa-pen-to-square"></i>
+                </button>
+                ${isMainAdmin ? '' : `
+                  <button class="btn ${isInactive ? 'btn-outline-success' : 'btn-outline-warning'}" title="${isInactive ? 'Activate Account' : 'Deactivate Account'}" onclick="handleToggleStatus('${u.user}', '${u.status || 'Active'}')">
+                    <i class="fa-solid ${isInactive ? 'fa-user-check' : 'fa-user-slash'}"></i>
+                  </button>
+                  <button class="btn btn-outline-danger" title="Delete Account" onclick="handleDeleteUser('${u.user}')">
+                    <i class="fa-solid fa-trash-can"></i>
+                  </button>
+                `}
+              </div>
+            </td>
+          </tr>`;
+      });
+
+      renderAdminPaginationUI('users', totalPages, totalItems, startIndex, Math.min(startIndex + cfg.pageSize, totalItems), 'adminUserPagination');
+    }
+
+    function handleRegister() {
+      const u = document.getElementById('rUser').value.trim();
+      const p = document.getElementById('rPass').value.trim();
+      const r = document.getElementById('rRole').value;
+      const fullName = document.getElementById('rFullName').value.trim();
+      const email = document.getElementById('rEmail').value.trim();
+      const site = document.getElementById('rSite').value.trim();
+      const status = document.getElementById('rStatus').value;
+
+      if (!u || !p || !fullName) {
+        alert("Please provide Full Name, Username, and Password.");
+        return;
+      }
+
+      const btn = document.getElementById('createAccBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Creating...';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+
+      const payload = {
+        user: u,
+        pass: p,
+        role: r,
+        fullName: fullName,
+        email: email,
+        site: site,
+        status: status
+      };
+
+      const adminUser = localStorage.getItem('pertServ_User') || 'Admin';
+
+      google.script.run
+        .withSuccessHandler(m => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-user-plus me-1"></i> Create User';
+          document.getElementById('adminLoader').style.display = 'none';
+          alert(m);
+          if (!m.startsWith("Error")) {
+            document.getElementById('registerForm').reset();
+            if (createUserModalInstance) createUserModalInstance.hide();
+            renderAdminUsers();
+          }
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-user-plus me-1"></i> Create User';
+          document.getElementById('adminLoader').style.display = 'none';
+          alert("Error: " + err.message);
+        })
+        .registerUser(payload, adminUser);
+    }
+
+    function handleToggleStatus(user, currentStatus) {
+      if (user.toLowerCase() === 'admin') {
+        alert("Primary administrator cannot be deactivated.");
+        return;
+      }
+      const newStatus = (currentStatus === 'Inactive') ? 'Active' : 'Inactive';
+      if (!confirm(`Are you sure you want to change status of account "${user}" to "${newStatus}"?`)) return;
+
+      const adminUser = localStorage.getItem('pertServ_User') || 'Admin';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          document.getElementById('adminLoader').style.display = 'none';
+          renderAdminUsers();
+        })
+        .withFailureHandler(err => {
+          document.getElementById('adminLoader').style.display = 'none';
+          alert("Error: " + err.message);
+        })
+        .toggleUserStatus(user, newStatus, adminUser);
+    }
+
+    function openEditUserModal(user) {
+      const u = allUsersData.find(x => x.user === user);
+      if (!u) return;
+
+      document.getElementById('editUserUsername').value = u.user;
+      document.getElementById('editUserFullName').value = u.fullName || '';
+      document.getElementById('editUserEmail').value = u.email || '';
+      document.getElementById('editUserSite').value = u.site || '';
+      document.getElementById('editUserRole').value = u.role || 'Viewer';
+      document.getElementById('editUserStatus').value = u.status || 'Active';
+      document.getElementById('editUserPass').value = '';
+
+      const isMainAdmin = u.user.toLowerCase() === 'admin';
+      document.getElementById('editUserStatus').disabled = isMainAdmin;
+      document.getElementById('editUserRole').disabled = isMainAdmin;
+
+      if (!editModalInstance) {
+        editModalInstance = new bootstrap.Modal(document.getElementById('editUserModal'));
+      }
+      editModalInstance.show();
+    }
+
+    function submitEditUser() {
+      const u = document.getElementById('editUserUsername').value;
+      const data = {
+        fullName: document.getElementById('editUserFullName').value.trim(),
+        email: document.getElementById('editUserEmail').value.trim(),
+        site: document.getElementById('editUserSite').value.trim(),
+        role: document.getElementById('editUserRole').value,
+        status: document.getElementById('editUserStatus').value
+      };
+      const newPass = document.getElementById('editUserPass').value.trim();
+      if (newPass) data.pass = newPass;
+
+      const adminUser = localStorage.getItem('pertServ_User') || 'Admin';
+      const btn = document.getElementById('saveEditUserBtn');
+      btn.disabled = true;
+      document.getElementById('adminLoader').style.display = 'inline-block';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          btn.disabled = false;
+          document.getElementById('adminLoader').style.display = 'none';
+          if (editModalInstance) editModalInstance.hide();
+          renderAdminUsers();
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          document.getElementById('adminLoader').style.display = 'none';
+          alert("Error: " + err.message);
+        })
+        .updateFullUserDetails(u, data, adminUser);
+    }
+
+    function handleDeleteUser(user) {
+      if (!confirm(`Are you sure you want to permanently delete account "${user}"?`)) return;
+      const adminUser = localStorage.getItem('pertServ_User') || 'Admin';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+      google.script.run
+        .withSuccessHandler(() => {
+          document.getElementById('adminLoader').style.display = 'none';
+          renderAdminUsers();
+        })
+        .removeUser(user, adminUser);
+    }
+
+    function changePass(user) {
+      const newP = prompt(`Enter new password for "${user}":`);
+      if (newP && newP.trim() !== "") {
+        const adminUser = localStorage.getItem('pertServ_User') || 'Admin';
+        document.getElementById('adminLoader').style.display = 'inline-block';
+        google.script.run
+          .withSuccessHandler(() => {
+            document.getElementById('adminLoader').style.display = 'none';
+            alert("Password updated successfully.");
+            renderAdminUsers();
+          })
+          .updateUserPassword(user, newP.trim(), adminUser);
+      }
+    }
+
+    function renderActivityLogs() {
+      const adminUser = localStorage.getItem('pertServ_User') || '';
+      const tbody = document.getElementById('adminLogsBody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm me-2"></div>Loading activity logs...</td></tr>';
+      document.getElementById('adminLoader').style.display = 'inline-block';
+
+      google.script.run
+        .withSuccessHandler(logs => {
+          document.getElementById('adminLoader').style.display = 'none';
+          allLogsData = logs || [];
+          filterLogsTable(document.getElementById('searchLogs').value);
+        })
+        .withFailureHandler(err => {
+          document.getElementById('adminLoader').style.display = 'none';
+          tbody.innerHTML = `<tr><td colspan="4" class="text-center text-danger">Error: ${err.message}</td></tr>`;
+        })
+        .getActivityLogs(adminUser);
+    }
+
+    function resetUserFilters() {
+      const s = document.getElementById('searchUsers');
+      if (s) s.value = '';
+      const r = document.getElementById('filterUserRole');
+      if (r) r.value = '';
+      const st = document.getElementById('filterUserStatus');
+      if (st) st.value = '';
+      adminPagination.users.page = 1;
+      filterUsersTable('');
+    }
+
+    function filterLogsTable(q) {
+      const tbody = document.getElementById('adminLogsBody');
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      const searchInput = document.getElementById('searchLogs');
+      const query = (typeof q === 'string' ? q : (searchInput ? searchInput.value : '')).toLowerCase().trim();
+      const actionFilter = (document.getElementById('filterLogAction') ? document.getElementById('filterLogAction').value : '').toUpperCase().trim();
+
+      const filtered = allLogsData.filter(l => {
+        const matchesQuery = !query ||
+          (l.time && l.time.toLowerCase().includes(query)) ||
+          (l.user && l.user.toLowerCase().includes(query)) ||
+          (l.action && l.action.toLowerCase().includes(query));
+        const matchesAction = !actionFilter || (l.action && l.action.toUpperCase().includes(actionFilter));
+        return matchesQuery && matchesAction;
+      });
+
+      const totalItems = filtered.length;
+      const countBadge = document.getElementById('logCountBadge');
+      if (countBadge) countBadge.innerText = `${totalItems} of ${allLogsData.length} Logs`;
+
+      if (totalItems === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No activity logs found.</td></tr>';
+        renderAdminPaginationUI('logs', 1, 0, 0, 0, 'adminLogsPagination');
+        return;
+      }
+
+      const cfg = adminPagination.logs;
+      const totalPages = Math.max(1, Math.ceil(totalItems / cfg.pageSize));
+      if (cfg.page > totalPages) cfg.page = totalPages;
+      if (cfg.page < 1) cfg.page = 1;
+
+      const startIndex = (cfg.page - 1) * cfg.pageSize;
+      const pageItems = filtered.slice(startIndex, startIndex + cfg.pageSize);
+
+      pageItems.forEach((l, idx) => {
+        const index = startIndex + idx;
+        tbody.innerHTML += `
+          <tr>
+            <td class="text-center text-muted small font-monospace">${index + 1}</td>
+            <td><span class="text-secondary small font-monospace"><i class="fa-regular fa-clock me-1 text-secondary"></i>${l.time}</span></td>
+            <td><span class="badge bg-light text-dark border px-2 py-1"><i class="fa-solid fa-user me-1 text-secondary"></i>${l.user}</span></td>
+            <td><span class="fw-semibold text-dark">${l.action}</span></td>
+          </tr>`;
+      });
+
+      renderAdminPaginationUI('logs', totalPages, totalItems, startIndex, Math.min(startIndex + cfg.pageSize, totalItems), 'adminLogsPagination');
+    }
+
+    function resetLogFilters() {
+      const s = document.getElementById('searchLogs');
+      if (s) s.value = '';
+      const a = document.getElementById('filterLogAction');
+      if (a) a.value = '';
+      adminPagination.logs.page = 1;
+      filterLogsTable('');
+    }
+
+    function renderAdminPaginationUI(type, totalPages, totalItems, startIdx, endIdx, containerId) {
+      const c = document.getElementById(containerId);
+      if (!c) return;
+      if (totalItems === 0) {
+        c.innerHTML = '';
+        return;
+      }
+
+      const cfg = adminPagination[type] || { page: 1, pageSize: 20 };
+      const sizes = [10, 20, 50, 100];
+      const sizeOpts = sizes.map(s => `<option value="${s}" ${cfg.pageSize === s ? 'selected' : ''}>${s} / page</option>`).join('');
+
+      c.innerHTML = `
+        <div class="d-flex justify-content-between align-items-center w-100 px-3 text-muted small">
+          <div class="d-flex align-items-center gap-2">
+            <span>Showing ${startIdx + 1} to ${endIdx} of <strong class="text-dark">${totalItems}</strong></span>
+            <select onchange="changeAdminPageSize('${type}', this.value)" class="form-select form-select-sm" style="width: auto; padding: 2px 5px; height: auto;">
+              ${sizeOpts}
+            </select>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <button class="btn btn-sm btn-outline-primary py-0 px-2" ${cfg.page <= 1 ? 'disabled' : ''} onclick="changeAdminPage('${type}', -1)">
+              <i class="fa-solid fa-chevron-left"></i>
+            </button>
+            <span class="fw-bold text-dark">Page ${cfg.page} of ${totalPages}</span>
+            <button class="btn btn-sm btn-outline-primary py-0 px-2" ${cfg.page >= totalPages ? 'disabled' : ''} onclick="changeAdminPage('${type}', 1)">
+              <i class="fa-solid fa-chevron-right"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function changeAdminPage(type, step) {
+      if (!adminPagination[type]) return;
+      adminPagination[type].page += step;
+      if (type === 'users') filterUsersTable();
+      else if (type === 'logs') filterLogsTable();
+    }
+
+    function changeAdminPageSize(type, newSize) {
+      if (!adminPagination[type]) return;
+      adminPagination[type].pageSize = parseInt(newSize, 10);
+      adminPagination[type].page = 1;
+      if (type === 'users') filterUsersTable();
+      else if (type === 'logs') filterLogsTable();
+    }
+  </script>
+</body>
+
+</html>

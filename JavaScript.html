@@ -1,0 +1,2859 @@
+<script>
+  let rawData = [];
+  let userRole = "";
+  let hroStagedFiles = [];
+  let siteStagedFiles = [];
+  let editStagedFiles = [];
+  
+  // OPTIMIZATION: Isolated Pagination State for Every Table
+  let pagination = {
+    monitor: { page: 1, pageSize: 20, search: "" },
+    hrsite: { page: 1, pageSize: 20, search: "" },
+    hroffice: { page: 1, pageSize: 20, search: "" },
+    payroll: { page: 1, pageSize: 20, search: "" },
+    approval: { page: 1, pageSize: 20, search: "" },
+    accounting: { page: 1, pageSize: 20, search: "" },
+    completed: { page: 1, pageSize: 20, search: "" },
+    aging: { page: 1, pageSize: 20, search: "" }
+  };
+
+  const compFieldList = ['Rate', 'Basic', 'Overtime', 'HolRD', 'NPrem', '13th2024', '13th2025', '13th2026', 'Allowance NO.', 'SIL', 'SepRet', 'ManPlus', 'Dimnimis', 'Tax2026', 'PaycardBal', 'Gross', 'NonTaxDed', 'ManMinus', 'WTax', 'Paycard', 'PPE', 'RateAdj', 'SalaryLoan', 'CashAdv', 'TotalDed', 'NetPay', 'CompRemarks'];
+  const incomeFieldsForCalc = ['Basic', 'Overtime', 'HolRD', 'NPrem', '13th2024', '13th2025', '13th2026', 'Allowance NO.', 'SIL', 'SepRet', 'ManPlus', 'Dimnimis', 'Tax2026', 'PaycardBal'];
+  const deductionFieldsForCalc = ['NonTaxDed', 'ManMinus', 'WTax', 'Paycard', 'PPE', 'RateAdj', 'SalaryLoan', 'CashAdv'];
+  let compEditMode = 'new';
+  let compViewingIndex = -1;
+  
+  let startDateFilter = null; let endDateFilter = null;
+  let selectedProjectFilters = { monitor: '', hrsite: '', hroffice: '', payroll: '', approval: '', accounting: '', completed: '', aging: '' };
+
+  function navigateToPage(targetPage, extraParams) {
+    extraParams = extraParams || '';
+    let base = window.SCRIPT_URL || (typeof SCRIPT_URL !== 'undefined' ? SCRIPT_URL : '') || (function() { try { return localStorage.getItem('pertServ_AppUrl') || ""; } catch(e) { return ""; } })() || '';
+    
+    function doNav(urlBase) {
+      if (!urlBase) urlBase = '';
+      let sep = urlBase.includes('?') ? '&' : '?';
+      let fullUrl = urlBase 
+        ? (urlBase + sep + 'page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''))
+        : ('?page=' + encodeURIComponent(targetPage) + (extraParams ? ('&' + extraParams) : ''));
+      
+      const a = document.createElement('a');
+      a.href = fullUrl;
+      a.target = '_top';
+      document.body.appendChild(a);
+      a.click();
+      
+      setTimeout(function() {
+        try {
+          window.top.location.href = fullUrl;
+        } catch (e) {
+          try {
+            window.open(fullUrl, '_top');
+          } catch (e2) {
+            window.location.href = fullUrl;
+          }
+        }
+      }, 50);
+    }
+
+    if (base && base.includes('script.google.com')) {
+      doNav(base);
+    } else if (window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(serverUrl) {
+        if (serverUrl && serverUrl.includes('script.google.com')) {
+          window.SCRIPT_URL = serverUrl;
+          try { localStorage.setItem('pertServ_AppUrl', serverUrl); } catch(e){}
+          doNav(serverUrl);
+        } else {
+          doNav(base);
+        }
+      }).withFailureHandler(function() {
+        doNav(base);
+      }).getScriptUrl();
+    } else {
+      doNav(base);
+    }
+  }
+
+  const getCurrUser = () => localStorage.getItem('pertServ_User') || 'Unknown';
+  function formatAccounting(val) { 
+      let n = parseFloat(String(val).replace(/[₱\s,]/g, ''));
+      if (isNaN(n)) return "₱ 0.00"; 
+      return "₱ " + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); 
+  }
+  function cleanVal(str) { if(!str) return 0; const clean = str.toString().replace(/[₱\s,]/g, ''); return parseFloat(clean) || 0; }
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function formatRemarkCell(val, isDisapprove) {
+    if (!val || !String(val).trim()) return '<small class="small-info">-</small>';
+    const cls = isDisapprove ? 'small-info text-danger fw-medium' : 'small-info';
+    return `<small class="${cls}">${escapeHtml(val).replace(/\n/g, '<br>')}</small>`;
+  }
+  function formatCompOrdinal(n) {
+    const num = parseInt(n, 10) || 1;
+    const mod100 = num % 100;
+    if (mod100 >= 11 && mod100 <= 13) return num + 'TH';
+    const mod10 = num % 10;
+    if (mod10 === 1) return num + 'ST';
+    if (mod10 === 2) return num + 'ND';
+    if (mod10 === 3) return num + 'RD';
+    return num + 'TH';
+  }
+  function getComputationHistory(rawComp) {
+    if (!rawComp) return [];
+    try {
+      const parsed = typeof rawComp === 'string' ? JSON.parse(rawComp) : rawComp;
+      if (!parsed || typeof parsed !== 'object') return [];
+      if (Array.isArray(parsed.history) && parsed.history.length > 0) {
+        return parsed.history.filter(e => e && typeof e === 'object');
+      }
+      if (parsed.NetPay !== undefined && parsed.NetPay !== null && String(parsed.NetPay).trim() !== '') {
+        return [parsed];
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function getLatestComputation(rawComp) {
+    const hist = getComputationHistory(rawComp);
+    return hist.length > 0 ? hist[hist.length - 1] : null;
+  }
+  function renderComputationResult(item) {
+    const hist = getComputationHistory(item && item.computation);
+    if (hist.length === 0) return '<small class="small-info text-muted">-</small>';
+    const rows = hist.map((entry, idx) => {
+      const isLatest = idx === hist.length - 1;
+      const ord = formatCompOrdinal(entry.seq || (idx + 1));
+      const netNum = cleanVal(entry.NetPay);
+      const tagCls = isLatest ? 'comp-tag-latest' : 'comp-tag-prev';
+      const amtCls = isLatest ? (netNum < 0 ? 'fw-semibold text-danger' : 'fw-semibold text-primary') : 'comp-amt-prev';
+      return (
+        `<div class="comp-result-row">` +
+          `<span class="comp-result-tag ${tagCls}">${ord}</span><span class="visually-hidden">: </span>` +
+          `<span class="comp-result-amt ${amtCls}">${formatAccounting(netNum)}</span>` +
+        `</div>`
+      );
+    });
+    return `<div class="comp-results-list">${rows.join('')}</div>`;
+  }
+  const UNIFIED_REMARK_STAGES = {
+    site: { field: 'remarks', label: 'HRS', badgeClass: 'rem-tag-site', exportHeader: 'Site / Entry Remarks' },
+    hoApprove: { field: 'hoApproveRemarks', label: 'HO', icon: '✓', badgeClass: 'rem-tag-ho', exportHeader: 'HO Approve Remarks' },
+    payrollApprove: { field: 'payrollApproveRemarks', label: 'PAY', icon: '✓', badgeClass: 'rem-tag-payroll', exportHeader: 'Payroll Approve Remarks' },
+    reviewerApprove: { field: 'reviewerApproveRemarks', label: 'REV', icon: '✓', badgeClass: 'rem-tag-reviewer', exportHeader: 'Reviewer Approve Remarks' },
+    accounting: { field: 'accRemarks', label: 'ACC', badgeClass: 'rem-tag-accounting', exportHeader: 'Accounting Remarks' },
+    hoForward: { field: 'hoRemarks', label: 'HO', icon: '→', badgeClass: 'rem-tag-hofwd', exportHeader: 'HO Forward Remarks' }
+  };
+  const TABLE_STAGE_REMARK_KEYS = {
+    tableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
+    hrSiteTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
+    hrOfficeTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
+    payrollTableBody: ['site', 'hoApprove'],
+    approvalTableBody: ['site', 'hoApprove', 'payrollApprove'],
+    accountingTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove'],
+    completedTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward']
+  };
+  function renderUnifiedRemarks(item, stageKeys, returnEmptyWhenNone) {
+    if (!item || !Array.isArray(stageKeys) || stageKeys.length === 0) {
+      return returnEmptyWhenNone ? '' : '<small class="small-info">-</small>';
+    }
+    const rows = [];
+    stageKeys.forEach(key => {
+      const cfg = UNIFIED_REMARK_STAGES[key];
+      if (!cfg) return;
+      const raw = item[cfg.field];
+      if (raw === null || raw === undefined) return;
+      const text = String(raw).trim();
+      if (!text) return;
+      const rawLabel = (key === 'site')
+        ? ((item.dateReceivedSite && String(item.dateReceivedSite).trim() !== '') ? 'HRS' : 'ENT')
+        : cfg.label;
+      const baseLabel = String(rawLabel).toUpperCase().slice(0, 3);
+      const badgeLabel = cfg.icon ? `${baseLabel} ${cfg.icon}` : baseLabel;
+      rows.push(
+        `<div class="unified-remark-row">` +
+          `<span class="unified-remark-tag ${cfg.badgeClass}">${badgeLabel}</span><span class="visually-hidden">: </span>` +
+          `<span class="unified-remark-text">${escapeHtml(text).replace(/\n/g, '<br>')}</span>` +
+        `</div>`
+      );
+    });
+    if (rows.length === 0) return returnEmptyWhenNone ? '' : '<small class="small-info">-</small>';
+    return `<div class="unified-remarks-list">${rows.join('')}</div>`;
+  }
+
+  function initNavbarStatusIndicator(loaderId) {
+    const el = document.getElementById(loaderId);
+    if (!el) return;
+
+    function updateStatus() {
+      const isHidden = el.style.display === 'none';
+      if (isHidden) {
+        el.innerHTML = '<i class="fa-solid fa-circle-check text-success"></i><span class="small fw-medium">Synced</span>';
+        el.title = 'All data synced';
+        el.classList.add('status-synced');
+        el.classList.remove('status-syncing');
+      } else {
+        el.innerHTML = '<span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span><span class="small fw-medium">Syncing...</span>';
+        el.title = 'Syncing data...';
+        el.classList.add('status-syncing');
+        el.classList.remove('status-synced');
+      }
+    }
+
+    try {
+      const observer = new MutationObserver(function(mutations) {
+        for (let i = 0; i < mutations.length; i++) {
+          if (mutations[i].attributeName === 'style') {
+            updateStatus();
+            break;
+          }
+        }
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['style'] });
+    } catch (e) {
+      console.warn("Status indicator observer init error:", e);
+    }
+    updateStatus();
+  }
+
+  window.onload = function() {
+    const savedRole = localStorage.getItem('pertServ_Role');
+    if (!savedRole) {
+      navigateToPage('login');
+      return;
+    }
+    userRole = savedRole; 
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) mainEl.style.display = 'flex'; 
+    const displayRoleEl = document.getElementById('displayRole');
+    if (displayRoleEl) displayRoleEl.innerText = userRole; 
+    const savedFullName = localStorage.getItem('pertServ_FullName');
+    const savedSite = localStorage.getItem('pertServ_Site');
+    const displayFullNameEl = document.getElementById('displayFullName');
+    if (displayFullNameEl) {
+      displayFullNameEl.innerText = savedFullName || localStorage.getItem('pertServ_User') || '';
+    }
+    const displaySiteEl = document.getElementById('displaySiteName');
+    if (displaySiteEl) {
+      displaySiteEl.innerText = savedSite ? savedSite : '';
+    }
+
+    // Populate Sidebar Profile Card at the bottom of the sidebar
+    const roleDisplayMap = {
+      'Admin': 'Administrator',
+      'HR': 'HR Head Office',
+      'HR Site': 'HR Site',
+      'Approval': 'Reviewer',
+      'Payroll': 'Payroll Dept',
+      'Accounting': 'Accounting Dept',
+      'Viewer': 'Viewer'
+    };
+    const savedUser = localStorage.getItem('pertServ_User') || '';
+    const sidebarFullNameEl = document.getElementById('sidebarUserFullName');
+    if (sidebarFullNameEl) {
+      sidebarFullNameEl.innerText = savedFullName || savedUser || 'Staff';
+      sidebarFullNameEl.title = savedFullName || savedUser || 'Staff';
+    }
+    const sidebarRoleEl = document.getElementById('sidebarUserRole');
+    if (sidebarRoleEl) {
+      const displayRoleName = roleDisplayMap[userRole] || userRole || 'Staff';
+      sidebarRoleEl.innerText = displayRoleName;
+      sidebarRoleEl.title = displayRoleName;
+    }
+    const savedAvatar = localStorage.getItem('pertServ_Avatar') || '';
+    const sidebarAvatarImg = document.getElementById('sidebarAvatarImg');
+    const sidebarAvatarIcon = document.getElementById('sidebarAvatarIcon');
+    if (sidebarAvatarImg && sidebarAvatarIcon) {
+      if (savedAvatar) {
+        sidebarAvatarImg.src = savedAvatar;
+        sidebarAvatarImg.style.display = 'block';
+        sidebarAvatarIcon.style.display = 'none';
+      } else {
+        sidebarAvatarImg.src = '';
+        sidebarAvatarImg.style.display = 'none';
+        sidebarAvatarIcon.style.display = 'inline-block';
+      }
+    }
+    if (!savedAvatar && savedUser && window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(data) {
+        if (data && data.photoUrl) {
+          localStorage.setItem('pertServ_Avatar', data.photoUrl);
+          const img = document.getElementById('sidebarAvatarImg');
+          const icon = document.getElementById('sidebarAvatarIcon');
+          if (img && icon) {
+            img.src = data.photoUrl;
+            img.style.display = 'block';
+            icon.style.display = 'none';
+          }
+        }
+      }).getUserProfile(savedUser);
+    }
+    initNavbarStatusIndicator('loader');
+    applyPermissions(); 
+    incomeFieldsForCalc.forEach(f => { const el = document.getElementById('c_' + f); if (el) el.addEventListener('input', calculateGross); });
+    deductionFieldsForCalc.forEach(f => { const el = document.getElementById('c_' + f); if (el) el.addEventListener('input', calculateDeductions); });
+  };
+
+  function calculateGross() { 
+    let total = 0; 
+    incomeFieldsForCalc.forEach(f => { total += cleanVal(document.getElementById('c_' + f).value); }); 
+    const fmt = formatAccounting(total);
+    const elGross = document.getElementById('c_Gross');
+    if (elGross) elGross.value = fmt;
+    const dispGross = document.getElementById('compGrossDisplay');
+    if (dispGross) dispGross.innerText = fmt;
+    calculateNetPay(); 
+  }
+  function calculateDeductions() { 
+    let total = 0; 
+    deductionFieldsForCalc.forEach(f => { total += cleanVal(document.getElementById('c_' + f).value); }); 
+    const fmt = formatAccounting(total);
+    const elDed = document.getElementById('c_TotalDed');
+    if (elDed) elDed.value = fmt;
+    const dispDed = document.getElementById('compDedDisplay');
+    if (dispDed) dispDed.innerText = fmt;
+    calculateNetPay(); 
+  }
+  function calculateNetPay() { 
+    const g = cleanVal(document.getElementById('c_Gross').value); 
+    const d = cleanVal(document.getElementById('c_TotalDed').value); 
+    const elNet = document.getElementById('c_NetPay');
+    if (elNet) elNet.value = formatAccounting(g - d); 
+  }
+
+  async function compressImage(file) {
+    if (!file.type.startsWith('image/')) return file;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxDim = 800;
+          let width = img.width;
+          let height = img.height;
+          if (width > height && width > maxDim) { height *= maxDim / width; width = maxDim; } 
+          else if (height > maxDim) { width *= maxDim / height; height = maxDim; }
+          canvas.width = width; canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.7)); 
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function stageFiles(input, type) {
+    const files = Array.from(input.files);
+    for (let f of files) {
+      let compressedData;
+      if (f.type.startsWith('image/')) {
+        compressedData = await compressImage(f);
+      } else {
+        compressedData = await new Promise(res => { const r = new FileReader(); r.onload = e => res(e.target.result); r.readAsDataURL(f); });
+      }
+      const fileObj = { name: f.name, type: (f.type.startsWith('image/') ? 'image/jpeg' : f.type), data: compressedData };
+      if (type === 'hro') hroStagedFiles.push(fileObj); 
+      else if (type === 'site') siteStagedFiles.push(fileObj);
+      else if (type === 'edit') editStagedFiles.push(fileObj);
+    }
+    input.value = ""; renderStagedList(type);
+  }
+
+  function renderStagedList(type) {
+    const listDiv = document.getElementById(type + '_staged_list');
+    let files = type === 'hro' ? hroStagedFiles : (type === 'site' ? siteStagedFiles : editStagedFiles);
+    listDiv.innerHTML = "";
+    files.forEach((f, idx) => {
+      listDiv.innerHTML += `<div class="staged-file-item"><span><i class="fa-solid fa-paperclip me-1"></i> ${f.name}</span><button type="button" class="btn-remove-stage" onclick="removeStagedFile(${idx}, '${type}')">&times;</button></div>`;
+    });
+  }
+
+  function removeStagedFile(idx, type) { 
+    if (type === 'hro') hroStagedFiles.splice(idx, 1); 
+    else if (type === 'site') siteStagedFiles.splice(idx, 1);
+    else editStagedFiles.splice(idx, 1);
+    renderStagedList(type); 
+  }
+
+  // ==========================================
+  // UNIFIED APPLICATION MODALS CONTROLLER
+  // ==========================================
+  function showAppAlert(message, type = 'info', title = null) {
+    const modalEl = document.getElementById('appAlertModal');
+    if (!modalEl) {
+      alert(typeof message === 'string' ? message.replace(/<[^>]+>/g, '') : message);
+      return;
+    }
+    const titleEl = document.getElementById('appAlertTitle');
+    const bodyEl = document.getElementById('appAlertBody');
+    const btnEl = document.getElementById('appAlertBtn');
+
+    let iconClass = 'fa-solid fa-circle-info text-primary me-2';
+    let defaultTitle = 'Notification';
+    let btnClass = 'btn btn-sm btn-primary px-3';
+
+    if (type === 'error' || type === 'danger') {
+      iconClass = 'fa-solid fa-circle-exclamation text-danger me-2';
+      defaultTitle = 'Action Error';
+      btnClass = 'btn btn-sm btn-danger px-3';
+    } else if (type === 'warning') {
+      iconClass = 'fa-solid fa-triangle-exclamation text-warning me-2';
+      defaultTitle = 'Warning';
+      btnClass = 'btn btn-sm btn-warning px-3 text-dark';
+    } else if (type === 'success') {
+      iconClass = 'fa-solid fa-circle-check text-success me-2';
+      defaultTitle = 'Success';
+      btnClass = 'btn btn-sm btn-success px-3';
+    }
+
+    if (titleEl) {
+      titleEl.innerHTML = `<i class="${iconClass}"></i>${title || defaultTitle}`;
+    }
+    if (btnEl) {
+      btnEl.className = btnClass;
+    }
+
+    if (bodyEl) {
+      if (typeof message === 'string' && (message.includes('\n') || message.includes('<'))) {
+        if (!message.includes('<')) {
+          bodyEl.innerHTML = message.split('\n').map(l => {
+            if (l.trim().startsWith('-')) {
+              return `<li class="ms-2">${l.trim().substring(1).trim()}</li>`;
+            }
+            return `<div>${l}</div>`;
+          }).join('');
+        } else {
+          bodyEl.innerHTML = message;
+        }
+      } else {
+        bodyEl.textContent = message || '';
+      }
+    }
+
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+  }
+
+  function showAppConfirm(opts) {
+    opts = opts || {};
+    const modalEl = document.getElementById('appConfirmModal');
+    if (!modalEl) {
+      if (confirm(opts.message || 'Are you sure?')) {
+        if (typeof opts.onConfirm === 'function') opts.onConfirm();
+      }
+      return;
+    }
+
+    const titleEl = document.getElementById('appConfirmTitle');
+    const empContainer = document.getElementById('appConfirmEmpContainer');
+    const empNameEl = document.getElementById('appConfirmEmpName');
+    const empSubEl = document.getElementById('appConfirmEmpSub');
+    const messageEl = document.getElementById('appConfirmMessage');
+    const remarksContainer = document.getElementById('appConfirmRemarksContainer');
+    const remarksLabel = document.getElementById('appConfirmRemarksLabel');
+    const remarksInput = document.getElementById('appConfirmRemarksInput');
+    const remarksError = document.getElementById('appConfirmRemarksError');
+    const warningEl = document.getElementById('appConfirmWarning');
+    const warningTextEl = document.getElementById('appConfirmWarningText');
+    const confirmBtn = document.getElementById('appConfirmBtn');
+    const confirmBtnIcon = document.getElementById('appConfirmBtnIcon');
+    const confirmBtnText = document.getElementById('appConfirmBtnText');
+
+    if (titleEl) {
+      const iconClass = opts.icon || 'fa-solid fa-circle-question text-primary me-2';
+      titleEl.innerHTML = `<i class="${iconClass}"></i>${opts.title || 'Confirm Action'}`;
+    }
+
+    if (empContainer) {
+      if (opts.empName) {
+        empContainer.style.display = 'block';
+        if (empNameEl) empNameEl.textContent = opts.empName;
+        if (empSubEl) {
+          empSubEl.textContent = opts.empSub || opts.empDetails || '';
+          empSubEl.style.display = (opts.empSub || opts.empDetails) ? 'block' : 'none';
+        }
+      } else {
+        empContainer.style.display = 'none';
+      }
+    }
+
+    if (messageEl) {
+      messageEl.innerHTML = opts.message || 'Are you sure you want to proceed?';
+    }
+
+    if (remarksContainer && remarksInput) {
+      if (opts.showRemarks) {
+        remarksContainer.style.display = 'block';
+        if (remarksLabel) {
+          remarksLabel.innerHTML = escapeHtml(opts.remarksLabel || 'HO Remarks') +
+            (opts.remarksRequired ? ' <span class="text-danger">*</span>' : ' <span class="text-muted fw-normal">(Optional)</span>');
+        }
+        remarksInput.value = opts.remarksValue || '';
+        remarksInput.placeholder = opts.remarksPlaceholder || 'Enter remarks...';
+        remarksInput.classList.remove('is-invalid');
+        if (remarksError) remarksError.style.display = 'none';
+        remarksInput.oninput = function() {
+          remarksInput.classList.remove('is-invalid');
+          if (remarksError) remarksError.style.display = 'none';
+        };
+      } else {
+        remarksContainer.style.display = 'none';
+        remarksInput.value = '';
+        remarksInput.classList.remove('is-invalid');
+        remarksInput.oninput = null;
+        if (remarksError) remarksError.style.display = 'none';
+      }
+    }
+
+    if (warningEl) {
+      if (opts.warningText) {
+        warningEl.style.display = 'block';
+        if (warningTextEl) warningTextEl.textContent = opts.warningText;
+      } else {
+        warningEl.style.display = 'none';
+      }
+    }
+
+    if (confirmBtn) {
+      confirmBtn.className = opts.confirmClass || 'btn btn-sm btn-primary fw-semibold px-3';
+      if (confirmBtnIcon) {
+        confirmBtnIcon.className = opts.confirmIcon || 'fa-solid fa-check me-1';
+      }
+      if (confirmBtnText) {
+        confirmBtnText.textContent = opts.confirmText || 'Confirm';
+      }
+
+      confirmBtn.onclick = function() {
+        let remarksVal = '';
+        if (opts.showRemarks && remarksInput) {
+          remarksVal = remarksInput.value.trim();
+          if (opts.remarksRequired && !remarksVal) {
+            remarksInput.classList.add('is-invalid');
+            if (remarksError) remarksError.style.display = 'block';
+            remarksInput.focus();
+            return;
+          }
+        }
+        const modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+        if (typeof opts.onConfirm === 'function') {
+          if (opts.showRemarks) {
+            opts.onConfirm(remarksVal);
+          } else {
+            opts.onConfirm();
+          }
+        }
+      };
+    }
+
+    if (opts.showRemarks && remarksInput) {
+      modalEl.addEventListener('shown.bs.modal', function() {
+        if (remarksContainer && remarksContainer.style.display !== 'none') {
+          remarksInput.focus();
+        }
+      }, { once: true });
+    }
+
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+  }
+
+  function openDisapproveModal(opts) {
+    opts = opts || {};
+    const modalEl = document.getElementById('appDisapproveModal');
+    if (!modalEl) {
+      let r = prompt("Reason for Disapproval (" + (opts.targetStage || '') + "):");
+      if (!r) return;
+      if (typeof opts.onSubmit === 'function') opts.onSubmit(r);
+      return;
+    }
+
+    const nameEl = document.getElementById('disapproveEmpName');
+    const stageEl = document.getElementById('disapproveTargetStage');
+    const inputEl = document.getElementById('disapproveReasonInput');
+    const errorEl = document.getElementById('disapproveReasonError');
+    const confirmBtn = document.getElementById('disapproveConfirmBtn');
+
+    if (nameEl) nameEl.textContent = opts.empName || 'Employee #' + opts.id;
+    if (stageEl) stageEl.textContent = opts.targetStage ? `Back to ${opts.targetStage}` : 'Back to Previous Stage';
+    if (inputEl) {
+      inputEl.value = '';
+      inputEl.classList.remove('is-invalid');
+      inputEl.oninput = function() {
+        inputEl.classList.remove('is-invalid');
+        if (errorEl) errorEl.style.display = 'none';
+      };
+    }
+    if (errorEl) errorEl.style.display = 'none';
+
+    if (confirmBtn) {
+      confirmBtn.onclick = function() {
+        const reason = inputEl ? inputEl.value.trim() : '';
+        if (!reason) {
+          if (inputEl) inputEl.classList.add('is-invalid');
+          if (errorEl) errorEl.style.display = 'block';
+          return;
+        }
+        const modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+
+        if (typeof opts.onSubmit === 'function') {
+          opts.onSubmit(reason);
+        }
+      };
+    }
+
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+  }
+
+  function move(id, newStatus, source) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    if(!item) return;
+    if (newStatus === 'For Approval') {
+      const latestComp = getLatestComputation(item.computation);
+      const val = latestComp ? cleanVal(latestComp.NetPay) : item.finalPayAmount;
+      if (val === "" || val === null || val === undefined || isNaN(parseFloat(val)) || parseFloat(val) <= 0) { 
+        showAppAlert("A saved computation (Record Check) with a valid Net Final Pay is required before forwarding for approval.", "error", "Missing Required Field"); 
+        return; 
+      }
+    }
+    if ((newStatus === 'Released' && source !== 'hroffice') || (newStatus === 'HO Ready' && source !== 'hrsite_return')) {
+        const missing = [];
+        if (!item.voucherNo) missing.push("Voucher Number");
+        if (!item.checkNo) missing.push("Check Number");
+        if (!item.checkDate) missing.push("Check Date");
+        if (item.checkAmount === "" || item.checkAmount === null || item.checkAmount === undefined || isNaN(parseFloat(item.checkAmount))) missing.push("Check Amount");
+        if (missing.length > 0) { 
+          showAppAlert("Missing Accounting Details:\n- " + missing.join("\n- "), "error", "Incomplete Accounting Details"); 
+          return; 
+        }
+    }
+    const cleanName = item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    const isFromHROffice = (source === 'hroffice');
+    const isFromHRSiteReturn = (source === 'hrsite_return');
+    const isToCompleted = (newStatus === 'Released');
+    const displayStage = isToCompleted ? 'Completed' : (newStatus === 'Site Ready' ? 'HR Site (Site Ready)' : newStatus);
+    showAppConfirm({
+      title: isFromHRSiteReturn ? "Forward to HR Office" : (isToCompleted ? "Move to Completed" : "Forward Record"),
+      icon: isFromHRSiteReturn ? "fa-solid fa-building-circle-arrow-right text-primary me-2" : (isToCompleted ? "fa-solid fa-circle-check text-success me-2" : "fa-solid fa-arrow-right text-primary me-2"),
+      empName: cleanName,
+      empDetails: item.projectArea ? `Project: ${item.projectArea}` : '',
+      message: isFromHRSiteReturn
+        ? "Forward this employee record back to <strong>HR Office (HO Ready)</strong>?"
+        : `Move this employee record to <strong>${displayStage}</strong> stage?`,
+      showRemarks: isFromHROffice,
+      remarksLabel: "HO Remarks",
+      remarksPlaceholder: "Enter remarks from HR Office (optional)...",
+      remarksValue: isFromHROffice ? (item.hoRemarks || '') : '',
+      remarksRequired: false,
+      confirmText: isFromHRSiteReturn ? "Forward to HO" : (isToCompleted ? "Complete" : "Move"),
+      confirmClass: isToCompleted ? "btn btn-sm btn-success fw-semibold px-3" : "btn btn-sm btn-primary fw-semibold px-3",
+      confirmIcon: isFromHRSiteReturn ? "fa-solid fa-paper-plane me-1" : (isToCompleted ? "fa-solid fa-check me-1" : "fa-solid fa-arrow-right me-1"),
+      onConfirm: (remarksVal) => {
+        document.getElementById('loader').style.display = 'block';
+        const runner = google.script.run
+          .withSuccessHandler(() => {
+            document.getElementById('loader').style.display = 'none';
+            loadData();
+          })
+          .withFailureHandler((err) => {
+            document.getElementById('loader').style.display = 'none';
+            showAppAlert("Failed to move record: " + (err && err.message ? err.message : err), "error", "Move Error");
+          });
+        if (isFromHROffice) {
+          runner.updateStatus(id, newStatus, getCurrUser(), remarksVal || '');
+        } else {
+          runner.updateStatus(id, newStatus, getCurrUser());
+        }
+      }
+    });
+  }
+
+  function forwardAction(id, type) {
+    if (type === 'To HO') {
+        const item = rawData.find(x => String(x.id) === String(id));
+        const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+        showAppConfirm({
+          title: "Forward to Head Office",
+          icon: "fa-solid fa-building-circle-arrow-right text-primary me-2",
+          empName: cleanName,
+          empDetails: item && item.projectArea ? `Project: ${item.projectArea}` : '',
+          message: "Forward this record to Head Office for processing?",
+          confirmText: "Forward to HO",
+          confirmClass: "btn btn-sm btn-primary fw-semibold px-3",
+          confirmIcon: "fa-solid fa-paper-plane me-1",
+          onConfirm: () => {
+            document.getElementById('loader').style.display = 'block';
+            google.script.run.withSuccessHandler(() => { 
+              document.getElementById('loader').style.display = 'none'; 
+              loadData(); 
+            }).forwardToHO(id, getCurrUser());
+          }
+        });
+    }
+  }
+
+  function normalizeNamePart(str) {
+    return String(str || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  }
+
+  function parseLastFirstName(fullName) {
+    const raw = String(fullName || '').trim();
+    const commaIdx = raw.indexOf(',');
+    if (commaIdx === -1) return { lastName: '', firstName: '' };
+    const lastName = normalizeNamePart(raw.slice(0, commaIdx));
+    const rest = raw.slice(commaIdx + 1);
+    const pipeIdx = rest.indexOf('|');
+    const firstSegment = pipeIdx === -1 ? rest : rest.slice(0, pipeIdx);
+    const firstName = normalizeNamePart(firstSegment);
+    return { lastName: lastName, firstName: firstName };
+  }
+
+  function findDuplicateEmployeeByName(lastName, firstName) {
+    const normLast = normalizeNamePart(lastName);
+    const normFirst = normalizeNamePart(firstName);
+    if (!normLast || !normFirst || !Array.isArray(rawData)) return null;
+    for (let i = 0; i < rawData.length; i++) {
+      const item = rawData[i];
+      if (!item || !item.name) continue;
+      const parsed = parseLastFirstName(item.name);
+      if (parsed.lastName === normLast && parsed.firstName === normFirst) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  function getEntryDuplicateRefs(mode) {
+    if (mode === 'site') {
+      return {
+        lastEl: document.getElementById('s_lastName'),
+        firstEl: document.getElementById('s_firstName'),
+        warnBox: document.getElementById('siteEntryDupWarning'),
+        warnText: document.getElementById('siteEntryDupWarningText'),
+        saveBtn: document.getElementById('siteSaveBtn')
+      };
+    }
+    return {
+      lastEl: document.getElementById('lastName'),
+      firstEl: document.getElementById('firstName'),
+      warnBox: document.getElementById('newEntryDupWarning'),
+      warnText: document.getElementById('newEntryDupWarningText'),
+      saveBtn: document.getElementById('mainSaveBtn')
+    };
+  }
+
+  function resetEntryDuplicateState(mode) {
+    const refs = getEntryDuplicateRefs(mode);
+    if (refs.lastEl) refs.lastEl.classList.remove('is-invalid');
+    if (refs.firstEl) refs.firstEl.classList.remove('is-invalid');
+    if (refs.warnBox) refs.warnBox.classList.add('d-none');
+    if (refs.warnText) refs.warnText.innerHTML = '';
+    if (refs.saveBtn) refs.saveBtn.disabled = false;
+  }
+
+  function validateEntryDuplicate(mode) {
+    const refs = getEntryDuplicateRefs(mode);
+    const lastVal = refs.lastEl ? refs.lastEl.value : '';
+    const firstVal = refs.firstEl ? refs.firstEl.value : '';
+    const dup = findDuplicateEmployeeByName(lastVal, firstVal);
+    if (dup) {
+      if (refs.lastEl) refs.lastEl.classList.add('is-invalid');
+      if (refs.firstEl) refs.firstEl.classList.add('is-invalid');
+      if (refs.warnText) {
+        const cleanName = escapeHtml(String(dup.name || '').replace(/\s*\|\s*/g, ' '));
+        const status = escapeHtml(dup.status || 'Unknown');
+        const project = escapeHtml(dup.projectArea || '-');
+        refs.warnText.innerHTML = `<strong>Duplicate employee detected:</strong> ${cleanName} already exists (Status: <strong>${status}</strong>, Project: ${project}). Duplicate entries are not allowed.`;
+      }
+      if (refs.warnBox) refs.warnBox.classList.remove('d-none');
+      if (refs.saveBtn) refs.saveBtn.disabled = true;
+      return dup;
+    }
+    resetEntryDuplicateState(mode);
+    return null;
+  }
+
+  function openNewEntryModal() {
+    resetEntryDuplicateState('new');
+    const modalEl = document.getElementById('newEntryModal');
+    if (!modalEl) return;
+    const m = bootstrap.Modal.getOrCreateInstance(modalEl);
+    m.show();
+  }
+
+  function openSiteEntryModal() {
+    resetEntryDuplicateState('site');
+    const modalEl = document.getElementById('siteEntryModal');
+    if (!modalEl) return;
+    const m = bootstrap.Modal.getOrCreateInstance(modalEl);
+    m.show();
+  }
+
+  async function handleMainSubmit() {
+    const btn = document.getElementById('mainSaveBtn');
+    const l = normalizeNamePart(document.getElementById('lastName').value);
+    const f = normalizeNamePart(document.getElementById('firstName').value);
+    const m = normalizeNamePart(document.getElementById('middleName').value);
+    if (!l || !f) {
+      showAppAlert("First Name and Last Name are required.", "warning", "Missing Required Fields");
+      return;
+    }
+    const dup = validateEntryDuplicate('new');
+    if (dup) {
+      const cleanName = String(dup.name || '').replace(/\s*\|\s*/g, ' ');
+      showAppAlert(
+        `An employee record for "${cleanName}" already exists (Status: ${dup.status || 'Unknown'}, Project: ${dup.projectArea || '-'}).`,
+        "error",
+        "Duplicate Employee Entry"
+      );
+      return;
+    }
+
+    btn.disabled = true;
+    document.getElementById('loader').style.display = 'block';
+    try {
+      const data = { name: l + ", " + f + (m ? " | " + m : ""), tin: document.getElementById('tin').value, birthDate: document.getElementById('birthDate').value, dateHired: document.getElementById('dateHired').value, dateResigned: document.getElementById('sepReason').value + " (" + document.getElementById('sepDate').value + ")", dateReceivedHO: document.getElementById('dateReceivedHO').value, status: "Pending", personIncharge: document.getElementById('personIncharge').value, projectArea: document.getElementById('projectArea').value, remarks: document.getElementById('remarks').value, files: hroStagedFiles }; 
+      google.script.run.withSuccessHandler((r) => { 
+        btn.disabled = false; 
+        document.getElementById('loader').style.display = 'none'; 
+        if(String(r || '').startsWith("Error")) {
+          showAppAlert(r, "error", "Submission Error"); 
+        } else { 
+          document.getElementById('entryForm').reset(); 
+          resetEntryDuplicateState('new');
+          hroStagedFiles = []; 
+          renderStagedList('hro'); 
+          const modalEl = document.getElementById('newEntryModal');
+          if (modalEl) {
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+          }
+          loadData(); 
+          showAppAlert("New employee record saved successfully!", "success", "Record Saved"); 
+        } 
+      }).withFailureHandler(e => { btn.disabled = false; document.getElementById('loader').style.display = 'none'; showAppAlert(e.message, "error", "Submission Error"); }).addEmployee(data, getCurrUser()); 
+    } catch(err) { btn.disabled = false; document.getElementById('loader').style.display = 'none'; showAppAlert(err.message, "error", "Error"); }
+  }
+
+  async function handleHrSiteSubmit() { 
+    const btn = document.getElementById('siteSaveBtn');
+    const l = normalizeNamePart(document.getElementById('s_lastName').value);
+    const f = normalizeNamePart(document.getElementById('s_firstName').value);
+    const m = normalizeNamePart(document.getElementById('s_middleName').value);
+    if (!l || !f) {
+      showAppAlert("First Name and Last Name are required.", "warning", "Missing Required Fields");
+      return;
+    }
+    const dup = validateEntryDuplicate('site');
+    if (dup) {
+      const cleanName = String(dup.name || '').replace(/\s*\|\s*/g, ' ');
+      showAppAlert(
+        `An employee record for "${cleanName}" already exists (Status: ${dup.status || 'Unknown'}, Project: ${dup.projectArea || '-'}).`,
+        "error",
+        "Duplicate Employee Entry"
+      );
+      return;
+    }
+
+    btn.disabled = true;
+    document.getElementById('loader').style.display = 'block';
+    try {
+      const data = { name: l + ", " + f + (m ? " | " + m : ""), tin: document.getElementById('s_tin').value, birthDate: document.getElementById('s_birthDate').value, dateHired: document.getElementById('s_dateHired').value, dateResigned: document.getElementById('s_sepReason').value + " (" + document.getElementById('s_sepDate').value + ")", dateReceivedSite: document.getElementById('s_dateReceivedSite').value, status: "HR Site", personIncharge: document.getElementById('s_personIncharge').value, projectArea: document.getElementById('s_projectArea').value, remarks: document.getElementById('s_remarks').value, files: siteStagedFiles }; 
+      google.script.run.withSuccessHandler((r) => { 
+        btn.disabled = false; 
+        document.getElementById('loader').style.display = 'none'; 
+        if(String(r || '').startsWith("Error")) {
+          showAppAlert(r, "error", "Submission Error"); 
+        } else { 
+          document.getElementById('hrSiteForm').reset(); 
+          resetEntryDuplicateState('site');
+          siteStagedFiles = []; 
+          renderStagedList('site'); 
+          const modalEl = document.getElementById('siteEntryModal');
+          if (modalEl) {
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+          }
+          loadData(); 
+          showAppAlert("New site employee record saved successfully!", "success", "Record Saved"); 
+        } 
+      }).withFailureHandler(e => { btn.disabled = false; document.getElementById('loader').style.display = 'none'; showAppAlert(e.message, "error", "Submission Error"); }).addEmployee(data, getCurrUser()); 
+    } catch(err) { btn.disabled = false; document.getElementById('loader').style.display = 'none'; showAppAlert(err.message, "error", "Error"); }
+  }
+
+  function saveRem(id) { saveRemGeneric(id, 'rem-'); }
+  function saveRemSite(id) { saveRemGeneric(id, 'rem-site-'); }
+  function saveRemPay(id) { saveRemGeneric(id, 'rem-pay-'); }
+  function saveRemAcc(id) { const val = document.getElementById('rem-acc-' + id).value; document.getElementById('loader').style.display = 'block'; google.script.run.withSuccessHandler(() => { document.getElementById('loader').style.display = 'none'; loadData(); }).updateAccountingRemarks(id, val, getCurrUser()); }
+  function saveRemAccMon(id) { const val = document.getElementById('rem-acc-mon-' + id).value; document.getElementById('loader').style.display = 'block'; google.script.run.withSuccessHandler(() => { document.getElementById('loader').style.display = 'none'; loadData(); }).updateAccountingRemarks(id, val, getCurrUser()); }
+  function saveRemGeneric(id, prefix) { const val = document.getElementById(prefix + id).value; document.getElementById('loader').style.display = 'block'; google.script.run.withSuccessHandler(() => { document.getElementById('loader').style.display = 'none'; loadData(); }).updateRemarks(id, val, getCurrUser()); }
+  function savePayrollAmt(id) { 
+    const amt = document.getElementById('amt-' + id).value; 
+    if (amt === "" || amt === null || isNaN(parseFloat(amt))) { 
+      showAppAlert("Final Pay Amount is required.", "error", "Missing Amount"); 
+      return; 
+    } 
+    document.getElementById('loader').style.display = 'block'; 
+    google.script.run.withSuccessHandler(() => { 
+      document.getElementById('loader').style.display = 'none'; 
+      loadData(); 
+    }).updatePayrollAmount(id, amt, getCurrUser()); 
+  }
+  function saveAccInfo(id) { 
+    const vch = document.getElementById('vouch-' + id).value; 
+    const chk = document.getElementById('check-' + id).value; 
+    const dt = document.getElementById('checkDate-' + id).value; 
+    const amt = document.getElementById('checkAmt-' + id).value; 
+    if (!vch || !chk || !dt || !amt) { 
+      showAppAlert("All Accounting fields (Voucher No., Check No., Check Date, Check Amount) are required to save.", "error", "Incomplete Details"); 
+      return; 
+    } 
+    document.getElementById('loader').style.display = 'block'; 
+    google.script.run.withSuccessHandler(() => { 
+      document.getElementById('loader').style.display = 'none'; 
+      loadData(); 
+    }).updateAccountingDetails(id, vch, chk, dt, amt, getCurrUser()); 
+  }
+
+  function openAccDetailsModal(id) {
+    if (userRole === 'Viewer') return;
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const editIdEl = document.getElementById('accEditId');
+    const nameEl = document.getElementById('accModalEmpName');
+    const subEl = document.getElementById('accModalEmpSub');
+    const vchEl = document.getElementById('accModalVoucher');
+    const chkEl = document.getElementById('accModalCheckNo');
+    const dtEl = document.getElementById('accModalCheckDate');
+    const amtEl = document.getElementById('accModalCheckAmt');
+    const saveBtn = document.getElementById('accModalSaveBtn');
+
+    if (editIdEl) editIdEl.value = item.id;
+    if (nameEl) nameEl.innerText = item.name ? item.name.replace(/\s*\|\s*/g, ' ') : ('Employee #' + id);
+    if (subEl) {
+      subEl.innerText = (item.projectArea ? 'Project: ' + item.projectArea + ' | ' : '') + 'Final Pay: ' + formatAccounting(item.finalPayAmount);
+    }
+    if (vchEl) vchEl.value = item.voucherNo || '';
+    if (chkEl) chkEl.value = item.checkNo || '';
+    if (dtEl) dtEl.value = item.checkDate || '';
+    if (amtEl) amtEl.value = (item.checkAmount !== undefined && item.checkAmount !== null) ? item.checkAmount : '';
+    if (saveBtn) saveBtn.disabled = false;
+
+    const modalEl = document.getElementById('accDetailsModal');
+    if (modalEl) {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+  }
+
+  function saveAccDetailsModal() {
+    const idEl = document.getElementById('accEditId');
+    const id = idEl ? idEl.value : '';
+    if (!id) return;
+
+    const vch = String((document.getElementById('accModalVoucher') || {}).value || '').trim();
+    const chk = String((document.getElementById('accModalCheckNo') || {}).value || '').trim();
+    const dt = String((document.getElementById('accModalCheckDate') || {}).value || '').trim();
+    const amt = String((document.getElementById('accModalCheckAmt') || {}).value || '').trim();
+
+    if (!vch || !chk || !dt || !amt || isNaN(parseFloat(amt)) || parseFloat(amt) <= 0) {
+      showAppAlert("All Accounting fields (Voucher #, Check #, Check Date, and a valid Check Amount) are required to save.", "error", "Incomplete Details");
+      return;
+    }
+
+    const saveBtn = document.getElementById('accModalSaveBtn');
+    if (saveBtn) saveBtn.disabled = true;
+    document.getElementById('loader').style.display = 'block';
+
+    google.script.run
+      .withSuccessHandler(() => {
+        if (saveBtn) saveBtn.disabled = false;
+        document.getElementById('loader').style.display = 'none';
+
+        const targetItem = rawData.find(x => String(x.id) === String(id));
+        if (targetItem) {
+          targetItem.voucherNo = vch;
+          targetItem.checkNo = chk;
+          targetItem.checkDate = dt;
+          targetItem.checkAmount = amt;
+        }
+
+        const modalEl = document.getElementById('accDetailsModal');
+        if (modalEl) {
+          const modal = bootstrap.Modal.getInstance(modalEl);
+          if (modal) modal.hide();
+        }
+
+        renderFilteredTable('accountingTableBody', 'Accounting', 'accounting', (pagination.accounting && pagination.accounting.search) || '');
+        loadData();
+        showAppAlert("Accounting details saved successfully!", "success", "Details Saved");
+      })
+      .withFailureHandler((err) => {
+        if (saveBtn) saveBtn.disabled = false;
+        document.getElementById('loader').style.display = 'none';
+        showAppAlert("Failed to save accounting details: " + (err && err.message ? err.message : err), "error", "Save Error");
+      })
+      .updateAccountingDetails(id, vch, chk, dt, amt, getCurrUser());
+  }
+  function handleDecision(id, dec) { 
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Reviewer Decision",
+      icon: "fa-solid fa-clipboard-check text-success me-2",
+      empName: cleanName,
+      empDetails: item && item.projectArea ? `Project: ${item.projectArea}` : '',
+      message: `Are you sure you want to <strong>${dec}</strong> this record? It will move to For Approval stage.`,
+      confirmText: dec,
+      confirmClass: "btn btn-sm btn-success fw-semibold px-3",
+      confirmIcon: "fa-solid fa-check me-1",
+      onConfirm: () => {
+        document.getElementById('loader').style.display = 'block'; 
+        google.script.run.withSuccessHandler(() => { 
+          document.getElementById('loader').style.display = 'none'; 
+          loadData(); 
+        }).updateStatus(id, 'For Approval', getCurrUser()); 
+      }
+    });
+  }
+  function handleDisapprove(id) { 
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    openDisapproveModal({
+      id: id,
+      empName: cleanName,
+      targetStage: "Payroll",
+      onSubmit: (reason) => {
+        document.getElementById('loader').style.display = 'block'; 
+        google.script.run
+          .withSuccessHandler(() => { 
+            document.getElementById('loader').style.display = 'none'; 
+            loadData(); 
+          })
+          .withFailureHandler((err) => {
+            document.getElementById('loader').style.display = 'none';
+            showAppAlert("Failed to disapprove record: " + (err && err.message ? err.message : err), "error", "Disapproval Error");
+          })
+          .disapproveEmployee(id, reason, getCurrUser()); 
+      }
+    });
+  }
+
+  function handleReviewerApprove(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Approve Record",
+      icon: "fa-solid fa-clipboard-check text-success me-2",
+      empName: cleanName,
+      empDetails: item && item.projectArea ? ("Project: " + item.projectArea) : "",
+      message: "Approve this record and forward it to <strong>Accounting</strong> stage?",
+      showRemarks: true,
+      remarksLabel: "Reviewer Approve Remarks",
+      remarksPlaceholder: "Enter remarks from Reviewer (optional)...",
+      remarksValue: item && item.reviewerApproveRemarks ? item.reviewerApproveRemarks : '',
+      remarksRequired: false,
+      confirmText: "Approve",
+      confirmClass: "btn btn-sm btn-success fw-semibold px-3",
+      confirmIcon: "fa-solid fa-check me-1",
+      onConfirm: (remarksVal) => {
+        document.getElementById('loader').style.display = 'block';
+        google.script.run
+          .withSuccessHandler(() => {
+            document.getElementById('loader').style.display = 'none';
+            loadData();
+          })
+          .withFailureHandler((err) => {
+            document.getElementById('loader').style.display = 'none';
+            showAppAlert("Failed to approve record: " + (err && err.message ? err.message : err), "error", "Approval Error");
+          })
+          .updateStatus(id, 'Accounting', getCurrUser(), null, { field: 'reviewerApproveRemarks', value: remarksVal || '' });
+      }
+    });
+  }
+
+  function handlePayrollApprove(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const latestComp = getLatestComputation(item.computation);
+    const val = latestComp ? cleanVal(latestComp.NetPay) : item.finalPayAmount;
+    if (val === "" || val === null || val === undefined || isNaN(parseFloat(val)) || parseFloat(val) <= 0) {
+      showAppAlert("A saved computation (Record Check) with a valid Net Final Pay is required before approving and forwarding to Reviewer.", "error", "Missing Final Pay Amount");
+      return;
+    }
+
+    const cleanName = item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Approve Payroll Record",
+      icon: "fa-solid fa-calculator text-success me-2",
+      empName: cleanName,
+      empDetails: item.projectArea ? ("Project: " + item.projectArea + " | Final Pay: " + formatAccounting(val)) : ("Final Pay: " + formatAccounting(val)),
+      message: "Approve payroll calculation and forward this record to <strong>Reviewer (For Approval)</strong> stage?",
+      showRemarks: true,
+      remarksLabel: "Payroll Approve Remarks",
+      remarksPlaceholder: "Enter remarks from Payroll (optional)...",
+      remarksValue: item.payrollApproveRemarks || '',
+      remarksRequired: false,
+      confirmText: "Approve",
+      confirmClass: "btn btn-sm btn-success fw-semibold px-3",
+      confirmIcon: "fa-solid fa-check me-1",
+      onConfirm: (remarksVal) => {
+        document.getElementById('loader').style.display = 'block';
+        const failHandler = (err) => {
+          document.getElementById('loader').style.display = 'none';
+          showAppAlert("Failed to approve payroll record: " + (err && err.message ? err.message : err), "error", "Approval Error");
+        };
+        const runStatusUpdate = () => {
+          google.script.run
+            .withSuccessHandler(() => {
+              document.getElementById('loader').style.display = 'none';
+              loadData();
+            })
+            .withFailureHandler(failHandler)
+            .updateStatus(id, 'For Approval', getCurrUser(), null, { field: 'payrollApproveRemarks', value: remarksVal || '' });
+        };
+        if (latestComp && String(val) !== String(item.finalPayAmount)) {
+          google.script.run
+            .withSuccessHandler(runStatusUpdate)
+            .withFailureHandler(failHandler)
+            .updatePayrollAmount(id, val, getCurrUser());
+        } else {
+          runStatusUpdate();
+        }
+      }
+    });
+  }
+
+  function handlePayrollDisapprove(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    openDisapproveModal({
+      id: id,
+      empName: cleanName,
+      targetStage: "HR Head Office",
+      onSubmit: (reason) => {
+        document.getElementById('loader').style.display = 'block';
+        google.script.run
+          .withSuccessHandler(() => {
+            document.getElementById('loader').style.display = 'none';
+            loadData();
+          })
+          .withFailureHandler((err) => {
+            document.getElementById('loader').style.display = 'none';
+            showAppAlert("Failed to disapprove record: " + (err && err.message ? err.message : err), "error", "Disapproval Error");
+          })
+          .updateStatus(id, 'Pending', getCurrUser(), null, { field: 'payrollDisapproveRemarks', value: reason });
+      }
+    });
+  }
+
+  function handleAccForward(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const remAccInput = document.getElementById('rem-acc-' + id);
+    const currentAccRem = (remAccInput && remAccInput.value !== '') ? remAccInput.value : (item.accRemarks || '');
+
+    const vch = item.voucherNo ? String(item.voucherNo).trim() : '';
+    const chk = item.checkNo ? String(item.checkNo).trim() : '';
+    const dt = item.checkDate ? String(item.checkDate).trim() : '';
+    const amt = (item.checkAmount !== undefined && item.checkAmount !== null) ? String(item.checkAmount).trim() : '';
+
+    const missing = [];
+    if (!vch) missing.push("Voucher Number");
+    if (!chk) missing.push("Check Number");
+    if (!dt) missing.push("Check Date");
+    if (!amt || isNaN(parseFloat(amt)) || parseFloat(amt) <= 0) missing.push("Check Amount");
+
+    if (missing.length > 0) {
+      showAppAlert("Missing required Accounting details before forwarding:\n- " + missing.join("\n- ") + "\n\nUse the Check Details action button to enter them.", "error", "Incomplete Accounting Details");
+      return;
+    }
+
+    const cleanName = item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Forward Record",
+      icon: "fa-solid fa-arrow-right text-primary me-2",
+      empName: cleanName,
+      empDetails: "Voucher: " + vch + " | Check: " + chk + " | Amount: " + formatAccounting(amt),
+      message: "Move this employee record to <strong>HR Office (HO Ready)</strong> stage?",
+      showRemarks: true,
+      remarksLabel: "Accounting Remarks",
+      remarksPlaceholder: "Enter remarks from Accounting (optional)...",
+      remarksValue: currentAccRem,
+      remarksRequired: false,
+      confirmText: "Forward",
+      confirmClass: "btn btn-sm btn-primary fw-semibold px-3",
+      confirmIcon: "fa-solid fa-share me-1",
+      onConfirm: (remarksVal) => {
+        document.getElementById('loader').style.display = 'block';
+        const failHandler = (err) => {
+          document.getElementById('loader').style.display = 'none';
+          showAppAlert("Failed to forward accounting record: " + (err && err.message ? err.message : err), "error", "Forward Error");
+        };
+        google.script.run
+          .withSuccessHandler(() => {
+            google.script.run
+              .withSuccessHandler(() => {
+                document.getElementById('loader').style.display = 'none';
+                loadData();
+              })
+              .withFailureHandler(failHandler)
+              .updateStatus(id, 'HO Ready', getCurrUser(), null, { field: 'accRemarks', value: remarksVal || '' });
+          })
+          .withFailureHandler(failHandler)
+          .updateAccountingDetails(id, vch, chk, dt, amt, getCurrUser());
+      }
+    });
+  }
+
+  function handleAccApprove(id) {
+    return handleAccForward(id);
+  }
+
+  function handleAccDisapprove(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const isAccReady = (item.status === 'Accounting Ready');
+    const targetStage = isAccReady ? 'HO Ready' : 'Reviewer';
+    const targetStatus = isAccReady ? 'HO Ready' : 'For Approval';
+    const cleanName = item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+
+    openDisapproveModal({
+      id: id,
+      empName: cleanName,
+      targetStage: targetStage,
+      onSubmit: (reason) => {
+        document.getElementById('loader').style.display = 'block';
+        const failHandler = (err) => {
+          document.getElementById('loader').style.display = 'none';
+          showAppAlert("Failed to disapprove record: " + (err && err.message ? err.message : err), "error", "Disapproval Error");
+        };
+        if (isAccReady) {
+          google.script.run
+            .withSuccessHandler(() => {
+              google.script.run
+                .withSuccessHandler(() => {
+                  document.getElementById('loader').style.display = 'none';
+                  loadData();
+                })
+                .withFailureHandler(failHandler)
+                .updateStatus(id, targetStatus, getCurrUser(), null, { field: 'accDisapproveRemarks', value: reason });
+            })
+            .withFailureHandler(failHandler)
+            .updateRemarks(id, "DISAPPROVED BY ACCOUNTING: " + reason, getCurrUser());
+        } else {
+          google.script.run
+            .withSuccessHandler(() => {
+              document.getElementById('loader').style.display = 'none';
+              loadData();
+            })
+            .withFailureHandler(failHandler)
+            .updateStatus(id, targetStatus, getCurrUser(), null, { field: 'accDisapproveRemarks', value: reason });
+        }
+      }
+    });
+  }
+  function saveFullComputation() { 
+    const id = document.getElementById('compActiveId').value; 
+    if (!id) return; 
+    const targetItem = rawData.find(x => String(x.id) === String(id));
+    const hist = getComputationHistory(targetItem && targetItem.computation);
+    if (compEditMode !== 'new' && hist.length > 0) {
+      promptAddAnotherComputation();
+      return;
+    }
+
+    const empName = document.getElementById('compNameLabel') ? document.getElementById('compNameLabel').innerText : 'Employee';
+    const grossVal = document.getElementById('c_Gross') ? document.getElementById('c_Gross').value : '₱ 0.00';
+    const dedVal = document.getElementById('c_TotalDed') ? document.getElementById('c_TotalDed').value : '₱ 0.00';
+    const netVal = document.getElementById('c_NetPay') ? document.getElementById('c_NetPay').value : '₱ 0.00';
+    const netNum = cleanVal(netVal);
+
+    const revEl = document.getElementById('compConfirmRevBadge');
+    if (revEl) revEl.innerText = formatCompOrdinal(hist.length + 1) + ' COMP';
+    const empEl = document.getElementById('compConfirmEmpName');
+    if (empEl) empEl.innerText = empName;
+    const gEl = document.getElementById('compConfirmGross');
+    if (gEl) gEl.innerText = grossVal;
+    const dEl = document.getElementById('compConfirmDed');
+    if (dEl) dEl.innerText = dedVal;
+    const nEl = document.getElementById('compConfirmNet');
+    if (nEl) nEl.innerText = netVal;
+
+    const warnEl = document.getElementById('compConfirmZeroWarn');
+    if (warnEl) {
+      warnEl.style.display = (netNum <= 0) ? 'block' : 'none';
+    }
+
+    const modalEl = document.getElementById('compConfirmModal');
+    if (modalEl) {
+      new bootstrap.Modal(modalEl).show();
+    }
+  }
+
+  function executeSaveComputation() {
+    const modalEl = document.getElementById('compConfirmModal');
+    if (modalEl) {
+      const modalInstance = bootstrap.Modal.getInstance(modalEl);
+      if (modalInstance) modalInstance.hide();
+    }
+
+    const id = document.getElementById('compActiveId').value;
+    if (!id) return;
+
+    const entry = {};
+    compFieldList.forEach(f => {
+      const el = document.getElementById('c_' + f);
+      if (el) entry[f] = el.value;
+    });
+    const net = cleanVal(entry.NetPay);
+
+    const targetItem = rawData.find(x => String(x.id) === String(id));
+    const prevHistory = targetItem ? getComputationHistory(targetItem.computation) : [];
+    const cleanPrev = prevHistory.map((e, idx) => {
+      const clone = Object.assign({}, e);
+      delete clone.history;
+      if (!clone.seq) clone.seq = idx + 1;
+      return clone;
+    });
+    entry.seq = cleanPrev.length + 1;
+    entry.savedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    entry.savedBy = getCurrUser();
+
+    const updatedHistory = [...cleanPrev, entry];
+    const payload = Object.assign({}, entry, { history: updatedHistory });
+    const payloadStr = JSON.stringify(payload);
+
+    // Optimistically update in-memory rawData immediately so tables reflect changes with 0 delay!
+    if (targetItem) {
+      targetItem.computation = payloadStr;
+      targetItem.finalPayAmount = net;
+    }
+    compEditMode = 'view';
+    compViewingIndex = updatedHistory.length - 1;
+
+    document.getElementById('loader').style.display = 'block';
+
+    google.script.run
+      .withSuccessHandler(() => {
+        document.getElementById('loader').style.display = 'none';
+        closeComputation();
+        loadData();
+      })
+      .withFailureHandler(err => {
+        document.getElementById('loader').style.display = 'none';
+        console.error("Save computation failed:", err);
+        showAppAlert("Failed to save computation: " + (err.message || err), "error", "Computation Error");
+      })
+      .updateComputation(id, payloadStr, net, getCurrUser());
+  }
+  
+  function saveHROEdit() { 
+    const id = document.getElementById('edit_id').value; 
+    const l = document.getElementById('edit_lastName').value.toUpperCase(), f = document.getElementById('edit_firstName').value.toUpperCase(), m = document.getElementById('edit_middleName').value.toUpperCase(); 
+    const reason = document.getElementById('edit_sepReason').value;
+    const sDate = document.getElementById('edit_sepDate').value;
+    const data = { 
+        name: l + ", " + f + (m ? " | " + m : ""), tin: document.getElementById('edit_tin').value, 
+        birthDate: document.getElementById('edit_birthDate').value, dateHired: document.getElementById('edit_dateHired').value,
+        dateResigned: reason + " (" + sDate + ")", dateReceivedHO: document.getElementById('edit_dateReceivedHO').value,
+        dateReceivedSite: document.getElementById('edit_dateReceivedSite').value,
+        personIncharge: document.getElementById('edit_personIncharge').value, projectArea: document.getElementById('edit_projectArea').value, 
+        remarks: document.getElementById('edit_remarks').value, files: editStagedFiles
+    }; 
+    document.getElementById('loader').style.display = 'block'; 
+    google.script.run
+      .withSuccessHandler((res) => { 
+        document.getElementById('loader').style.display = 'none';
+        if (String(res || '').startsWith('Error')) {
+          showAppAlert(res, 'error', 'Update Error');
+          return;
+        }
+        editStagedFiles = [];
+        renderStagedList('edit');
+        const modalEl = document.getElementById('editModal');
+        if (modalEl) {
+          const modal = bootstrap.Modal.getInstance(modalEl);
+          if (modal) modal.hide();
+        }
+        loadData(); 
+        showAppAlert("Record updated successfully!", "success", "Record Updated");
+      })
+      .withFailureHandler((err) => {
+        document.getElementById('loader').style.display = 'none';
+        showAppAlert("Failed to update record: " + (err && err.message ? err.message : err), "error", "Update Error");
+      })
+      .updateEmployeeHRO(id, data, getCurrUser()); 
+  }
+
+  function del(id) { 
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Delete Record",
+      icon: "fa-solid fa-trash-can text-danger me-2",
+      empName: cleanName,
+      empDetails: item && item.projectArea ? `Project: ${item.projectArea}` : '',
+      message: "Are you sure you want to permanently delete this employee record?",
+      warningText: "This action cannot be undone and will permanently remove this record.",
+      confirmText: "Delete",
+      confirmClass: "btn btn-sm btn-danger fw-semibold px-3",
+      confirmIcon: "fa-solid fa-trash-can me-1",
+      onConfirm: () => {
+        document.getElementById('loader').style.display = 'block'; 
+        google.script.run.withSuccessHandler(() => { 
+          document.getElementById('loader').style.display = 'none';
+          loadData(); 
+        }).deleteEmployee(id, getCurrUser()); 
+      }
+    });
+  }
+
+  function toggleSidebar() {
+    const sb = document.getElementById('app-sidebar') || document.getElementById('admin-sidebar');
+    if (!sb) return;
+    if (window.innerWidth <= 768) {
+      sb.classList.toggle('show');
+    } else {
+      sb.classList.toggle('collapsed');
+    }
+  }
+
+  function goToProfile() {
+    navigateToPage('profile', 'from=monitoring');
+  }
+
+  function handleLogout() { 
+    const user = getCurrUser(); 
+    document.getElementById('loader').style.display = 'block'; 
+    google.script.run.withSuccessHandler(() => { 
+      localStorage.removeItem('pertServ_Role'); 
+      localStorage.removeItem('pertServ_User'); 
+      localStorage.removeItem('pertServ_FullName'); 
+      localStorage.removeItem('pertServ_Email'); 
+      localStorage.removeItem('pertServ_Site');
+      localStorage.removeItem('pertServ_Avatar');
+      navigateToPage('login');
+    }).logoutUser(user); 
+  }
+  function openReceipt(id) {
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item || !item.computation) return;
+    const hist = getComputationHistory(item.computation);
+    const comp = hist.length > 0 ? hist[hist.length - 1] : null;
+    if (!comp) return;
+    const revNote = hist.length > 1 ? ` (${formatCompOrdinal(comp.seq || hist.length)} COMP)` : '';
+    let html = `<div class="text-center mb-3"><h5 class="fw-bold mb-0">PERTSERV INC.</h5><small>RECEIPT${revNote}</small></div><div class="receipt-line"></div><p><strong>NAME:</strong> ${item.name.replace(' | ', ' ')}</p><p><strong>TIN:</strong> ${item.tin || 'N/A'}</p><table class="table table-borderless table-sm"><thead><tr><th>DESCRIPTION</th><th class="text-end">AMOUNT</th></tr></thead><tbody>${incomeFieldsForCalc.map(f => cleanVal(comp[f]) > 0 ? `<tr><td>${f}</td><td class="text-end">${formatAccounting(comp[f])}</td></tr>` : '').join('')}<tr class="fw-bold border-top"><td>GROSS</td><td class="text-end">${formatAccounting(comp.Gross)}</td></tr>${deductionFieldsForCalc.map(f => cleanVal(comp[f]) > 0 ? `<tr><td>${f}</td><td class="text-end">(${formatAccounting(comp[f])})</td></tr>` : '').join('')}<tr class="fw-bold text-danger border-top"><td>DEDUCTION</td><td class="text-end">(${formatAccounting(comp.TotalDed)})</td></tr><tr class="fw-bold bg-light"><td>NET</td><td class="text-end">${formatAccounting(comp.NetPay)}</td></tr></tbody></table><div class="receipt-line"></div><div class="text-center small">${new Date().toLocaleDateString()}</div>`;
+    document.getElementById('receiptContent').innerHTML = html;
+    new bootstrap.Modal(document.getElementById('receiptModal')).show();
+  }
+  function printReceipt() { let content = document.getElementById('receiptContent').innerHTML; let win = window.open('', '', 'height=700,width=900'); win.document.write('<html><head><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"><style>.receipt-body { font-family: monospace; border: 2px dashed #000; padding: 20px; }</style></head><body><div class="receipt-body">' + content + '</div></body></html>'); win.document.close(); setTimeout(() => { win.print(); }, 500); }
+  function handleHrApprove(id) { 
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    showAppConfirm({
+      title: "Approve Record",
+      icon: "fa-solid fa-circle-check text-success me-2",
+      empName: cleanName,
+      empDetails: item && item.projectArea ? `Project: ${item.projectArea}` : '',
+      message: "Approve this record and forward it to Payroll stage?",
+      showRemarks: true,
+      remarksLabel: "HO Approve Remarks",
+      remarksPlaceholder: "Enter remarks from HR Office (optional)...",
+      remarksValue: item && item.hoApproveRemarks ? item.hoApproveRemarks : '',
+      remarksRequired: false,
+      confirmText: "Approve",
+      confirmClass: "btn btn-sm btn-success fw-semibold px-3",
+      confirmIcon: "fa-solid fa-check me-1",
+      onConfirm: (remarksVal) => {
+        document.getElementById('loader').style.display = 'block'; 
+        google.script.run
+          .withSuccessHandler(() => { 
+            document.getElementById('loader').style.display = 'none'; 
+            loadData(); 
+          })
+          .withFailureHandler((err) => {
+            document.getElementById('loader').style.display = 'none';
+            showAppAlert("Failed to approve record: " + (err && err.message ? err.message : err), "error", "Approval Error");
+          })
+          .updateStatus(id, 'Payroll', getCurrUser(), null, { field: 'hoApproveRemarks', value: remarksVal || '' }); 
+      }
+    });
+  }
+  function handleHrDisapprove(id) { 
+    const item = rawData.find(x => String(x.id) === String(id));
+    const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+    openDisapproveModal({
+      id: id,
+      empName: cleanName,
+      targetStage: "HR Site",
+      onSubmit: (reason) => {
+        document.getElementById('loader').style.display = 'block'; 
+        google.script.run.withSuccessHandler(() => { 
+          google.script.run.withSuccessHandler(() => { 
+            document.getElementById('loader').style.display = 'none'; 
+            loadData(); 
+          }).updateStatus(id, 'HR Site', getCurrUser()); 
+        }).updateRemarks(id, "DISAPPROVED BY HO: " + reason, getCurrUser()); 
+      }
+    });
+  }
+  function openPaymentDetails(id) { const item = rawData.find(x => String(x.id) === String(id)); if(!item) return; document.getElementById('p_finalPay').innerText = formatAccounting(item.finalPayAmount); document.getElementById('p_voucher').innerText = item.voucherNo || '---'; document.getElementById('p_checkNo').innerText = item.checkNo || '---'; document.getElementById('p_checkDate').innerText = item.checkDate || '---'; document.getElementById('p_checkAmt').innerText = formatAccounting(item.checkAmount); new bootstrap.Modal(document.getElementById('paymentDetailsModal')).show(); }
+
+  function applyPermissions() {
+    const ids = ['nav-dash', 'nav-mon', 'nav-site', 'nav-hro', 'nav-app', 'nav-pay', 'nav-acc', 'nav-com', 'nav-aging', 'nav-adm', 'admin-sidebar-section', 'dashboard-stats', 'btn-open-new-entry', 'btn-open-site-entry'];
+    ids.forEach(id => { const el = document.getElementById(id); if(el) el.style.display = 'none'; });
+
+    const dashNav = document.getElementById('nav-dash');
+    if (dashNav) dashNav.style.display = 'block';
+
+    if (userRole === "Admin") { 
+      const adminSec = document.getElementById('admin-sidebar-section');
+      if (adminSec) adminSec.style.display = 'block';
+      const navAdm = document.getElementById('nav-adm');
+      if (navAdm) navAdm.style.display = 'block'; 
+      document.getElementById('nav-mon').style.display = 'block'; 
+      document.getElementById('nav-aging').style.display = 'block'; 
+      const bNew = document.getElementById('btn-open-new-entry'); if (bNew) bNew.style.display = 'inline-flex';
+      const bSite = document.getElementById('btn-open-site-entry'); if (bSite) bSite.style.display = 'inline-flex';
+      switchPage('dashboard'); 
+    } 
+    else if (userRole === "HR") { 
+      document.getElementById('dashboard-stats').style.display = 'block'; 
+      ['nav-mon', 'nav-site', 'nav-hro', 'nav-app', 'nav-pay', 'nav-acc', 'nav-com', 'nav-aging'].forEach(id => { const el = document.getElementById(id); if(el) el.style.display = 'block'; }); 
+      const bNew = document.getElementById('btn-open-new-entry'); if (bNew) bNew.style.display = 'inline-flex';
+      const bSite = document.getElementById('btn-open-site-entry'); if (bSite) bSite.style.display = 'inline-flex';
+      switchPage('dashboard'); 
+    } 
+    else if (userRole === "HR Site") { 
+      document.getElementById('nav-site').style.display = 'block'; 
+      document.getElementById('nav-mon').style.display = 'block'; 
+      document.getElementById('nav-aging').style.display = 'block'; 
+      const bSite = document.getElementById('btn-open-site-entry'); if (bSite) bSite.style.display = 'inline-flex';
+      switchPage('dashboard'); 
+    } 
+    else if (userRole === "Approval") { document.getElementById('nav-app').style.display = 'block'; document.getElementById('nav-mon').style.display = 'block'; document.getElementById('nav-aging').style.display = 'block'; switchPage('dashboard'); } 
+    else if (userRole === "Payroll") { document.getElementById('nav-mon').style.display = 'block'; document.getElementById('nav-pay').style.display = 'block'; document.getElementById('nav-aging').style.display = 'block'; switchPage('dashboard'); } 
+    else if (userRole === "Accounting") { document.getElementById('nav-mon').style.display = 'block'; document.getElementById('nav-acc').style.display = 'block'; document.getElementById('nav-aging').style.display = 'block'; switchPage('dashboard'); } 
+    else if (userRole === "Viewer") { document.getElementById('nav-mon').style.display = 'block'; document.getElementById('nav-aging').style.display = 'block'; switchPage('dashboard'); }
+    loadData();
+  }
+
+  let compReturnPage = 'payroll';
+
+  function getActivePageKey() {
+    const pages = ['payroll', 'approval', 'accounting', 'hrsite', 'hroffice', 'completed', 'aging', 'monitor', 'dashboard'];
+    for (let i = 0; i < pages.length; i++) {
+      const el = document.getElementById('page-' + pages[i]);
+      if (el && el.style.display !== 'none') return pages[i];
+    }
+    return compReturnPage || 'payroll';
+  }
+
+  function closeComputation() {
+    switchPage(compReturnPage || 'payroll');
+  }
+
+  function switchPage(p) { 
+    const navMap = {
+      dashboard: 'nav-dash',
+      monitor: 'nav-mon',
+      hrsite: 'nav-site',
+      hroffice: 'nav-hro',
+      payroll: 'nav-pay',
+      approval: 'nav-app',
+      accounting: 'nav-acc',
+      completed: 'nav-com',
+      aging: 'nav-aging'
+    };
+
+    if (p !== 'computation') {
+      compReturnPage = p;
+    }
+
+    ['dashboard', 'monitor', 'hrsite', 'hroffice', 'approval', 'payroll', 'accounting', 'completed', 'aging', 'computation'].forEach(id => { 
+      const el = document.getElementById('page-'+id); 
+      if(el) el.style.display = (id === p ? 'block' : 'none'); 
+    }); 
+    
+    // Highlight active nav tab if exists
+    Object.values(navMap).forEach(navId => {
+      const navLink = document.getElementById(navId);
+      if(navLink) navLink.classList.remove('active');
+    });
+    const activeNav = document.getElementById(navMap[p]);
+    if(activeNav) activeNav.classList.add('active');
+    
+    // Synchronize connected stat cards active/dimmed opacity states
+    const statCardMap = {
+      hrsite: 'stat-card-hrsite',
+      hroffice: 'stat-card-hroffice',
+      payroll: 'stat-card-payroll',
+      approval: 'stat-card-approval',
+      accounting: 'stat-card-accounting',
+      completed: 'stat-card-completed',
+      aging: 'stat-card-aging'
+    };
+    const allStatCards = Object.values(statCardMap);
+    if (statCardMap[p]) {
+      allStatCards.forEach(cardId => {
+        const card = document.getElementById(cardId);
+        if (card) {
+          if (cardId === statCardMap[p]) {
+            card.classList.add('active');
+            card.classList.remove('dimmed');
+          } else {
+            card.classList.remove('active');
+            card.classList.add('dimmed');
+          }
+        }
+      });
+    } else {
+      allStatCards.forEach(cardId => {
+        const card = document.getElementById(cardId);
+        if (card) {
+          card.classList.remove('active');
+          card.classList.remove('dimmed');
+        }
+      });
+    }
+    
+    if (p !== 'computation') { 
+      // Do not globally reset page here; rely on isolated state!
+      if (pagination[p] && pagination[p].search !== undefined) {
+        const sInput = document.getElementById('search-' + p);
+        if (sInput && sInput.value !== pagination[p].search) {
+          sInput.value = pagination[p].search;
+        }
+      }
+      lazyRenderActiveTab(p);
+    } 
+  }
+
+  function lazyRenderActiveTab(tabId) {
+    if (!rawData || rawData.length === 0) return;
+    renderTabByStateKey(tabId);
+  }
+
+  function renderTabByStateKey(stateKey) {
+    if (stateKey === 'dashboard') renderRoleDashboard();
+    else if (stateKey === 'monitor') renderMainTable();
+    else if (stateKey === 'hrsite') renderFilteredTable('hrSiteTableBody', 'HR Site', 'hrsite', (pagination.hrsite && pagination.hrsite.search) || '');
+    else if (stateKey === 'hroffice') renderFilteredTable('hrOfficeTableBody', 'Pending', 'hroffice', (pagination.hroffice && pagination.hroffice.search) || '');
+    else if (stateKey === 'approval') renderFilteredTable('approvalTableBody', 'For Approval', 'approval', (pagination.approval && pagination.approval.search) || '');
+    else if (stateKey === 'payroll') renderFilteredTable('payrollTableBody', 'Payroll', 'payroll', (pagination.payroll && pagination.payroll.search) || '');
+    else if (stateKey === 'accounting') renderFilteredTable('accountingTableBody', 'Accounting', 'accounting', (pagination.accounting && pagination.accounting.search) || '');
+    else if (stateKey === 'completed') renderFilteredTable('completedTableBody', 'Released', 'completed', (pagination.completed && pagination.completed.search) || '');
+    else if (stateKey === 'aging') renderAgingTable((pagination.aging && pagination.aging.search) || '');
+  }
+  
+  function loadData() { 
+    document.getElementById('loader').style.display = 'block'; 
+    google.script.run.withSuccessHandler(d => { 
+      rawData = d; 
+      updateStats(d);
+      populateProjectFilters();
+      
+      const activeTabs = ['dashboard', 'monitor', 'hrsite', 'hroffice', 'approval', 'payroll', 'accounting', 'completed', 'aging', 'computation']
+        .filter(id => { const el = document.getElementById('page-'+id); return el && el.style.display !== 'none'; });
+      
+      if (activeTabs.length > 0) {
+        lazyRenderActiveTab(activeTabs[0]);
+      } else {
+        renderRoleDashboard();
+      }
+      document.getElementById('loader').style.display = 'none'; 
+    }).getSheetData(); 
+  }
+
+  // DYNAMIC ROLE-TAILORED DASHBOARD
+  function renderRoleDashboard() {
+    if (!rawData) return;
+    const data = rawData;
+    const role = userRole || localStorage.getItem('pertServ_Role') || 'Viewer';
+    const userSite = localStorage.getItem('pertServ_Site') || '';
+
+    const titleEl = document.getElementById('dashRoleTitle');
+    const subEl = document.getElementById('dashRoleSubtitle');
+    const actionsEl = document.getElementById('dashHeaderActions');
+    if (!titleEl) return;
+
+    function getItemAging(item) {
+      if (item.status === 'Released' || !item.dateResigned) return 0;
+      const dm = item.dateResigned.match(/\((.*?)\)/);
+      const sd = dm ? dm[1] : item.dateResigned;
+      if (!sd) return 0;
+      try {
+        const sDate = new Date(sd), today = new Date();
+        today.setHours(0,0,0,0); sDate.setHours(0,0,0,0);
+        if (isNaN(sDate.getTime())) return 0;
+        const diff = Math.floor((today - sDate) / (1000 * 60 * 60 * 24));
+        return diff >= 0 ? diff : 0;
+      } catch(e) { return 0; }
+    }
+
+    function setKpi(idx, title, val, sub, iconClass) {
+      const t = document.getElementById('kpiTitle' + idx);
+      const v = document.getElementById('kpiVal' + idx);
+      const s = document.getElementById('kpiSub' + idx);
+      const ic = document.getElementById('kpiIcon' + idx);
+      if (t) t.innerText = title;
+      if (v) v.innerText = val;
+      if (s) s.innerHTML = sub;
+      if (ic) ic.className = iconClass;
+    }
+
+    function renderProgressSection(title, totalCount, stages) {
+      const pTitle = document.getElementById('dashProgTitle');
+      const pBadge = document.getElementById('dashProgTotalBadge');
+      const container = document.getElementById('dashProgContent');
+      if (pTitle) pTitle.innerText = title;
+      if (pBadge) pBadge.innerText = totalCount + ' Cases';
+      if (!container) return;
+      container.innerHTML = stages.map(s => {
+        const pct = totalCount > 0 ? Math.round((s.count / totalCount) * 100) : 0;
+        return `
+          <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center small mb-1">
+              <span class="fw-medium text-dark"><i class="${s.icon} text-secondary me-2"></i>${s.name}</span>
+              <span class="text-muted small"><strong class="text-dark">${s.count}</strong> cases (${pct}%)</span>
+            </div>
+            <div class="progress" style="height: 6px; border-radius: 2px; background-color: #f1f5f9;">
+              <div class="progress-bar" role="progressbar" style="background-color: ${s.color || '#334155'}; width: ${pct}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderQueueSection(title, countText, items, renderActionFn) {
+      const qTitle = document.getElementById('dashQueueTitle');
+      const qBadge = document.getElementById('dashQueueBadge');
+      const tbody = document.getElementById('dashQueueBody');
+      if (qTitle) qTitle.innerText = title;
+      if (qBadge) qBadge.innerText = countText;
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      if (!items || items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" class="text-center py-4 text-muted"><i class="fa-solid fa-circle-check text-success fs-5 mb-1 d-block"></i>All caught up! No pending actions require your attention right now.</td></tr>`;
+        return;
+      }
+      items.slice(0, 6).forEach(item => {
+        const tr = document.createElement('tr');
+        const cleanName = (item.name || '').replace(/\s*\|\s*/g, ' ');
+        const proj = item.projectArea || item.project || '-';
+        const actionHtml = renderActionFn(item);
+        tr.innerHTML = `
+          <td>
+            <div class="fw-semibold text-dark text-truncate" style="max-width: 170px; font-size: 0.83rem;" title="${cleanName}">${cleanName}</div>
+            <small class="small-info">TIN: ${item.tin || '-'}</small>
+          </td>
+          <td>
+            <div class="text-truncate mb-1" style="max-width: 140px;" title="${proj}"><span class="badge bg-light text-dark border">${proj}</span></div>
+            <span class="status-badge status-${(item.status || '').replace(/\s/g, '')}">${item.status || '-'}</span>
+          </td>
+          <td class="text-end">
+            ${actionHtml}
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    if (role === 'HR Site') {
+      titleEl.innerText = 'HR Site Dashboard';
+      subEl.innerText = userSite ? `Project site operations for ${userSite}` : 'Site separation entry management and release monitoring.';
+      actionsEl.innerHTML = `<button class="btn btn-sm btn-primary fw-semibold" onclick="openSiteEntryModal()"><i class="fa-solid fa-file-circle-plus me-1"></i> Site Local Entry</button>`;
+
+      const siteCases = userSite ? data.filter(i => (i.projectArea || i.project || '').toUpperCase().includes(userSite.toUpperCase())) : data;
+      const pendingHO = siteCases.filter(i => i.status === 'HR Site' || i.status === 'Site Ready' || i.status === 'Pending' || i.status === 'HO Ready');
+      const completed = siteCases.filter(i => i.status === 'Released');
+      const agingOver30 = siteCases.filter(i => getItemAging(i) > 30);
+
+      setKpi(1, 'Site Cases', siteCases.length, `<span class="badge bg-light text-secondary border">${userSite || 'All Sites'}</span>`, 'fa-solid fa-location-dot text-info fs-5');
+      setKpi(2, 'Awaiting HO Release', pendingHO.length, 'In Head Office queue', 'fa-solid fa-hourglass-half text-warning fs-5');
+      setKpi(3, 'Released to Staff', completed.length, 'Process completed', 'fa-solid fa-circle-check text-success fs-5');
+      setKpi(4, 'Aging Over 30 Days', agingOver30.length, 'Needs attention', 'fa-solid fa-clock-rotate-left text-danger fs-5');
+
+      renderProgressSection('Site Separation Flow', siteCases.length, [
+        { name: 'Site Local Entry', count: siteCases.filter(i => i.status === 'HR Site' || i.status === 'Site Ready').length, color: '#0ea5e9', icon: 'fa-solid fa-location-dot' },
+        { name: 'Head Office Review', count: siteCases.filter(i => i.status === 'Pending' || i.status === 'HO Ready').length, color: '#f59e0b', icon: 'fa-solid fa-building' },
+        { name: 'Payroll & Reviewer', count: siteCases.filter(i => i.status === 'Payroll' || i.status === 'For Approval').length, color: '#8b5cf6', icon: 'fa-solid fa-calculator' },
+        { name: 'Completed & Released', count: completed.length, color: '#10b981', icon: 'fa-solid fa-circle-check' }
+      ]);
+
+      const actionQueue = siteCases.filter(i => i.status === 'HR Site' || i.status === 'Site Ready');
+      renderQueueSection('Recent Site Submissions', actionQueue.length + ' Pending', actionQueue.length > 0 ? actionQueue : siteCases, (item) => {
+        return `<button class="btn btn-sm btn-outline-primary py-0 px-2" style="height:28px;" onclick="switchPage('hrsite')"><i class="fa-solid fa-arrow-right me-1"></i>View</button>`;
+      });
+
+    } else if (role === 'Payroll') {
+      titleEl.innerText = 'Payroll Department Dashboard';
+      subEl.innerText = 'Final pay gross-to-net calculations, statutory deductions, and approval routing.';
+      actionsEl.innerHTML = `<button class="btn btn-sm btn-outline-secondary fw-semibold" onclick="switchPage('payroll')"><i class="fa-solid fa-list me-1"></i> Open Payroll List</button>`;
+
+      const awaitingComp = data.filter(i => i.status === 'Payroll');
+      const inReview = data.filter(i => i.status === 'For Approval');
+      const completedPayroll = data.filter(i => i.status === 'Accounting' || i.status === 'Accounting Ready' || i.status === 'Released');
+      let totalComputedVal = 0;
+      data.forEach(i => {
+        if (i.finalPayAmount && cleanVal(i.finalPayAmount) > 0) totalComputedVal += cleanVal(i.finalPayAmount);
+      });
+
+      setKpi(1, 'Awaiting Computation', awaitingComp.length, 'Action required', 'fa-solid fa-calculator text-danger fs-5');
+      setKpi(2, 'Under Executive Review', inReview.length, 'Forwarded to approval', 'fa-solid fa-stamp text-warning fs-5');
+      setKpi(3, 'Cleared to Accounting', completedPayroll.length, 'Approved calculations', 'fa-solid fa-circle-check text-success fs-5');
+      setKpi(4, 'Total Computed Final Pay', formatAccounting(totalComputedVal), 'All calculated net pay', 'fa-solid fa-peso-sign text-primary fs-5');
+
+      renderProgressSection('Payroll Processing Flow', data.length, [
+        { name: 'Pending Computation (Queue)', count: awaitingComp.length, color: '#ef4444', icon: 'fa-solid fa-calculator' },
+        { name: 'Under Executive Approval', count: inReview.length, color: '#8b5cf6', icon: 'fa-solid fa-stamp' },
+        { name: 'Passed to Accounting', count: completedPayroll.length, color: '#10b981', icon: 'fa-solid fa-circle-check' }
+      ]);
+
+      renderQueueSection('Computation Queue', awaitingComp.length + ' Actionable', awaitingComp, (item) => {
+        return `<button class="btn btn-sm btn-primary py-0 px-2" style="height:28px;" onclick="openComputationById('${item.id}')"><i class="fa-solid fa-calculator me-1"></i>Compute</button>`;
+      });
+
+    } else if (role === 'Approval') {
+      titleEl.innerText = 'Reviewer & Approval Dashboard';
+      subEl.innerText = 'Executive review, sign-off on computed final pay, and authorization for disbursement.';
+      actionsEl.innerHTML = `<button class="btn btn-sm btn-outline-secondary fw-semibold" onclick="switchPage('approval')"><i class="fa-solid fa-list me-1"></i> Open Reviewer Tab</button>`;
+
+      const pendingApproval = data.filter(i => i.status === 'For Approval');
+      const approved = data.filter(i => i.status === 'Accounting' || i.status === 'Accounting Ready' || i.status === 'Released');
+      let totalValueToApprove = 0;
+      pendingApproval.forEach(i => {
+        if (i.finalPayAmount && cleanVal(i.finalPayAmount) > 0) totalValueToApprove += cleanVal(i.finalPayAmount);
+      });
+      const highAging = pendingApproval.filter(i => getItemAging(i) > 20);
+
+      setKpi(1, 'Pending Your Approval', pendingApproval.length, 'Requires sign-off', 'fa-solid fa-stamp text-warning fs-5');
+      setKpi(2, 'Approved by Reviewer', approved.length, 'Forwarded to accounting', 'fa-solid fa-circle-check text-success fs-5');
+      setKpi(3, 'Value to Review', formatAccounting(totalValueToApprove), 'In current review queue', 'fa-solid fa-peso-sign text-primary fs-5');
+      setKpi(4, 'Aging Over 20 Days', highAging.length, 'Pending review', 'fa-solid fa-clock-rotate-left text-danger fs-5');
+
+      renderProgressSection('Approval Routing Progress', data.length, [
+        { name: 'Awaiting Your Approval', count: pendingApproval.length, color: '#f59e0b', icon: 'fa-solid fa-stamp' },
+        { name: 'Approved & Sent to Accounting', count: approved.length, color: '#10b981', icon: 'fa-solid fa-check-double' }
+      ]);
+
+      renderQueueSection('Executive Approval Queue', pendingApproval.length + ' Pending', pendingApproval, (item) => {
+        return `<button class="btn btn-sm btn-warning py-0 px-2 fw-semibold" style="height:28px;" onclick="switchPage('approval')"><i class="fa-solid fa-user-check me-1"></i>Review</button>`;
+      });
+
+    } else if (role === 'Accounting') {
+      titleEl.innerText = 'Accounting Department Dashboard';
+      subEl.innerText = 'Voucher numbers, bank check issuance, and final pay check disbursement tracking.';
+      actionsEl.innerHTML = `<button class="btn btn-sm btn-outline-secondary fw-semibold" onclick="switchPage('accounting')"><i class="fa-solid fa-list me-1"></i> Open Accounting List</button>`;
+
+      const readyForVoucher = data.filter(i => (i.status === 'Accounting' || i.status === 'Accounting Ready') && !i.checkNo);
+      const checksIssued = data.filter(i => i.checkNo && i.status !== 'Released');
+      const completed = data.filter(i => i.status === 'Released');
+      let totalDisbursed = 0;
+      completed.forEach(i => {
+        const val = cleanVal(i.checkAmount || i.finalPayAmount);
+        if (val > 0) totalDisbursed += val;
+      });
+
+      setKpi(1, 'Awaiting Voucher / Check', readyForVoucher.length, 'Action required', 'fa-solid fa-money-check text-warning fs-5');
+      setKpi(2, 'Checks Prepared', checksIssued.length, 'Awaiting release', 'fa-solid fa-money-check-dollar text-info fs-5');
+      setKpi(3, 'Total Disbursed', formatAccounting(totalDisbursed), 'Released checks', 'fa-solid fa-peso-sign text-success fs-5');
+      setKpi(4, 'Successfully Released', completed.length, 'Cleared cases', 'fa-solid fa-circle-check text-primary fs-5');
+
+      renderProgressSection('Disbursement Flow', data.length, [
+        { name: 'Awaiting Check/Voucher', count: readyForVoucher.length, color: '#f59e0b', icon: 'fa-solid fa-money-check' },
+        { name: 'Check Issued (Pending Release)', count: checksIssued.length, color: '#0ea5e9', icon: 'fa-solid fa-money-check-dollar' },
+        { name: 'Released & Completed', count: completed.length, color: '#10b981', icon: 'fa-solid fa-circle-check' }
+      ]);
+
+      renderQueueSection('Check Issuance Queue', readyForVoucher.length + ' Actionable', readyForVoucher, (item) => {
+        return `<button class="btn btn-sm btn-success py-0 px-2" style="height:28px;" onclick="switchPage('accounting')"><i class="fa-solid fa-pen-to-square me-1"></i>Check</button>`;
+      });
+
+    } else {
+      // Default: HR Head Office / Admin / Viewer
+      const isHR = role === 'HR';
+      titleEl.innerText = isHR ? 'HR Head Office Dashboard' : 'Company Separation Dashboard';
+      subEl.innerText = 'Company-wide separation lifecycle monitoring, departmental handoffs, and turnover status.';
+      actionsEl.innerHTML = isHR ? `<button class="btn btn-sm btn-primary fw-semibold" onclick="openNewEntryModal()"><i class="fa-solid fa-user-plus me-1"></i> New Employee Entry</button>` : `<button class="btn btn-sm btn-outline-secondary fw-semibold" onclick="switchPage('monitor')"><i class="fa-solid fa-table-list me-1"></i> View Table</button>`;
+
+      const totalCases = data.length;
+      const inProgress = data.filter(i => i.status !== 'Released');
+      const pendingHO = data.filter(i => i.status === 'Pending' || i.status === 'HO Ready');
+      const released = data.filter(i => i.status === 'Released');
+      let totalDisbursed = 0;
+      released.forEach(i => {
+        const val = cleanVal(i.checkAmount || i.finalPayAmount);
+        if (val > 0) totalDisbursed += val;
+      });
+
+      setKpi(1, 'Total Separations', totalCases, `<span class="badge bg-light text-secondary border">${inProgress.length} In Progress</span>`, 'fa-solid fa-folder-tree text-primary fs-5');
+      setKpi(2, 'Pending HO Release', pendingHO.length, 'Awaiting approval to Payroll', 'fa-solid fa-file-circle-check text-warning fs-5');
+      setKpi(3, 'Completed & Released', released.length, `${totalCases > 0 ? Math.round((released.length / totalCases)*100) : 0}% completion rate`, 'fa-solid fa-circle-check text-success fs-5');
+      setKpi(4, 'Total Disbursed', formatAccounting(totalDisbursed), 'Released checks', 'fa-solid fa-peso-sign text-success fs-5');
+
+      renderProgressSection('Separation Workflow Pipeline', totalCases, [
+        { name: 'HR Site', count: data.filter(i => i.status === 'HR Site' || i.status === 'Site Ready').length, color: '#0ea5e9', icon: 'fa-solid fa-location-dot' },
+        { name: 'HR Head Office', count: pendingHO.length, color: '#f59e0b', icon: 'fa-solid fa-building' },
+        { name: 'Payroll Computation', count: data.filter(i => i.status === 'Payroll').length, color: '#ef4444', icon: 'fa-solid fa-calculator' },
+        { name: 'Executive Approval', count: data.filter(i => i.status === 'For Approval').length, color: '#8b5cf6', icon: 'fa-solid fa-stamp' },
+        { name: 'Accounting Voucher & Check', count: data.filter(i => i.status === 'Accounting' || i.status === 'Accounting Ready').length, color: '#10b981', icon: 'fa-solid fa-file-invoice-dollar' },
+        { name: 'Completed & Released', count: released.length, color: '#6366f1', icon: 'fa-solid fa-circle-check' }
+      ]);
+
+      const hoActionQueue = isHR ? pendingHO : inProgress.slice(0, 6);
+      renderQueueSection(isHR ? 'Action Required: Pending HO Release' : 'Recent Active Cases', hoActionQueue.length + (isHR ? ' Actionable' : ' Active'), hoActionQueue, (item) => {
+        return `<button class="btn btn-sm btn-outline-primary py-0 px-2" style="height:28px;" onclick="switchPage('${isHR ? 'hroffice' : 'monitor'}')"><i class="fa-solid fa-arrow-right me-1"></i>View</button>`;
+      });
+    }
+  }
+
+  function getMultipleFileIcons(attachments) { if (!attachments) return ""; const links = attachments.split(", "); let html = ""; links.forEach((link, idx) => { if(link.trim()) html += `<span class="file-container-table"><a href="${link}" target="_blank" class="file-icon-link">📎${links.length > 1 ? (idx + 1) : ""}</a></span>`; }); return html; }
+
+  // SEARCH HELPER: Searches across every row and every column of data
+  function itemMatchesSearch(item, query) {
+    if (!query) return true;
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    
+    let combined = '';
+    for (const key in item) {
+      if (!Object.prototype.hasOwnProperty.call(item, key)) continue;
+      const val = item[key];
+      if (val === null || val === undefined) continue;
+      if (typeof val === 'object') {
+        try { combined += ' ' + JSON.stringify(val); } catch(e) {}
+      } else {
+        combined += ' ' + String(val);
+      }
+    }
+    if (item.name && item.name.includes('|')) {
+      combined += ' ' + item.name.replace(/\s*\|\s*/g, ' ');
+    }
+    const combinedLower = combined.toLowerCase();
+    
+    // Exact or direct substring match
+    if (combinedLower.includes(q)) return true;
+    
+    // Multi-term match: all space-separated terms must exist in the row
+    const words = q.split(/\s+/).filter(w => w.length > 0);
+    if (words.length > 1) {
+      return words.every(word => combinedLower.includes(word));
+    }
+    return false;
+  }
+
+  // 1. MONITORING TABLE
+  function renderMainTable(d = null) {
+    const tbody = document.getElementById('tableBody'); if(!tbody) return; tbody.innerHTML = '';
+    const src = (d && Array.isArray(d)) ? d : rawData;
+    let filteredByDate = src.filter(i => isDateInRange(i.dateReceivedHO) || isDateInRange(i.dateReceivedSite));
+    const projFilter = selectedProjectFilters['monitor'];
+    if (projFilter) {
+      filteredByDate = filteredByDate.filter(i => (i.projectArea || i.project || '').trim().toUpperCase() === projFilter.toUpperCase());
+    }
+    const search = (pagination.monitor && pagination.monitor.search) ? pagination.monitor.search : '';
+    if (search) filteredByDate = filteredByDate.filter(i => itemMatchesSearch(i, search));
+    
+    const cfg = pagination.monitor || { page: 1, pageSize: 20 };
+    const totalPages = Math.max(1, Math.ceil(filteredByDate.length / cfg.pageSize));
+    if (cfg.page > totalPages) cfg.page = totalPages;
+    if (cfg.page < 1) cfg.page = 1;
+    const startIndex = (cfg.page - 1) * cfg.pageSize;
+    
+    filteredByDate.slice(startIndex, startIndex + cfg.pageSize).forEach((item, index) => {
+      let aging = "-"; if (item.status !== 'Released' && item.dateResigned) { const dm = item.dateResigned.match(/\((.*?)\)/); const sd = dm ? dm[1] : null; if (sd) { const sDate = new Date(sd), today = new Date(); today.setHours(0,0,0,0); sDate.setHours(0,0,0,0); if (!isNaN(sDate)) { const diff = Math.floor((today - sDate) / (1000 * 60 * 60 * 24)); aging = (diff >= 0 ? diff : 0) + "d"; } } }
+      let remHtml = renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.tableBody);
+      let compCell = (["HR", "Payroll", "Accounting", "Admin", "Viewer"].includes(userRole)) ? `<button class="btn btn-sm btn-outline-info btn-table-action" onclick="openComputationById('${item.id}')" title="Computation"><i class="fa-solid fa-calculator"></i></button>` : `<span class="text-muted small">N/A</span>`;
+      let deleteBtn = (userRole === 'HR') ? `<button class="btn btn-sm btn-outline-danger btn-table-action" onclick="del('${item.id}')" title="Delete"><i class="fa-solid fa-trash-can"></i></button>` : '';
+      tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${startIndex + index + 1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${getMultipleFileIcons(item.attachments)}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td><small class="small-info">${item.personIncharge || '-'}</small></td><td><small class="small-info">HIRED: ${item.dateHired}</small><small class="small-info text-danger fw-bold">${item.dateResigned}</small></td><td><small class="small-info">Site: ${item.dateReceivedSite || '-'}</small><small class="small-info text-success">HO: ${item.dateReceivedHO || '-'}</small></td><td><small class="small-info text-primary fw-bold">${item.dateReleased || '-'}</small></td><td style="white-space: normal; word-break: break-word;">${remHtml}</td><td class="text-center"><span class="status-badge status-${item.status.replace(/\s/g, '')}">${item.status}</span></td><td class="text-center"><span class="aging-badge">${aging}</span></td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${compCell}${deleteBtn}</div></td></tr>`;
+    });
+    
+    renderPaginationUI('monitor', totalPages, filteredByDate.length, startIndex, Math.min(startIndex + cfg.pageSize, filteredByDate.length), 'pagination-container');
+  }
+
+  // 2. SUB-TABS (HR, Payroll, Accounting)
+  function renderFilteredTable(tid, filter, stateKey, search = "") {
+    const tbody = document.getElementById(tid); if(!tbody) return; tbody.innerHTML = '';
+    let filtered = []; const isViewer = userRole === "Viewer";
+    
+    if (tid === 'hrSiteTableBody') filtered = rawData.filter(i => i.status === 'HR Site' || i.status === 'Site Ready'); 
+    else if (tid === 'hrOfficeTableBody') filtered = rawData.filter(i => i.status === 'Pending' || i.status === 'HO Ready');
+    else if (filter === 'Accounting') filtered = rawData.filter(i => i.status === 'Accounting' || i.status === 'Accounting Ready'); 
+    else if (filter === 'For Approval') filtered = rawData.filter(i => i.status === 'For Approval'); 
+    else filtered = rawData.filter(i => i.status === filter);
+    
+    if (startDateFilter && endDateFilter) {
+      filtered = filtered.filter(i => isDateInRange(i.dateReceivedHO) || isDateInRange(i.dateReceivedSite) || isDateInRange(i.dateReceived) || isDateInRange(i.dateReleased) || isDateInRange(i.checkDate));
+    }
+
+    const projFilter = selectedProjectFilters[stateKey];
+    if (projFilter) {
+      filtered = filtered.filter(i => (i.projectArea || i.project || '').trim().toUpperCase() === projFilter.toUpperCase());
+    }
+
+    if(search) filtered = filtered.filter(i => itemMatchesSearch(i, search));
+    
+    const cfg = pagination[stateKey] || { page: 1, pageSize: 20 };
+    const totalPages = Math.max(1, Math.ceil(filtered.length / cfg.pageSize));
+    if (cfg.page > totalPages) cfg.page = totalPages;
+    if (cfg.page < 1) cfg.page = 1;
+    const startIndex = (cfg.page - 1) * cfg.pageSize;
+    const pageItems = filtered.slice(startIndex, startIndex + cfg.pageSize);
+    
+    pageItems.forEach((item, index) => {
+      const i = startIndex + index; 
+      let icons = getMultipleFileIcons(item.attachments);
+      let receiptBtn = (item.computation) ? `<button class="btn btn-sm btn-outline-dark btn-table-action" onclick="openReceipt('${item.id}')" title="Receipt"><i class="fa-solid fa-receipt"></i></button>` : "";
+      
+      if(tid === 'hrSiteTableBody') {
+         let act = item.status === 'HR Site' 
+           ? `<button class="btn btn-primary btn-sm btn-table-action" onclick="forwardAction('${item.id}', 'To HO')" title="To HR Office"><i class="fa-solid fa-building"></i></button>` 
+           : `<button class="btn btn-warning btn-sm btn-table-action text-dark" onclick="move('${item.id}', 'HO Ready', 'hrsite_return')" title="To HR Office"><i class="fa-solid fa-building-circle-arrow-right"></i></button>`;
+         let editBtn = `<button class="btn btn-sm btn-outline-primary btn-table-action" onclick="openHROEdit('${item.id}')" title="Edit Record"><i class="fa-solid fa-pen-to-square"></i></button>`;
+         let detailsBtn = `<button class="btn btn-sm btn-outline-info btn-table-action" onclick="openPaymentDetails('${item.id}')" title="Payment Details"><i class="fa-solid fa-info-circle"></i></button>`;
+         tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td><small class="small-info">HIRED: ${item.dateHired}</small><small class="small-info text-danger">${item.dateResigned}</small></td><td>${item.personIncharge || '-'}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.hrSiteTableBody)}</td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${detailsBtn}${receiptBtn}${editBtn}</div></td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${act}</div></td></tr>`;
+      } 
+      else if(tid === 'hrOfficeTableBody') {
+        let decisionHtml = item.status === 'Pending'
+          ? `<div class="d-inline-flex align-items-center gap-1"><button class="btn btn-success btn-sm btn-table-action" onclick="handleHrApprove('${item.id}')" title="Approve"><i class="fa-solid fa-check"></i></button><button class="btn btn-danger btn-sm btn-table-action" onclick="handleHrDisapprove('${item.id}')" title="Disapprove"><i class="fa-solid fa-xmark"></i></button></div>`
+          : `<span class="text-muted small">-</span>`;
+        let completeHtml = item.status === 'HO Ready'
+          ? `<div class="d-inline-flex align-items-center gap-1"><button class="btn btn-info text-white btn-sm btn-table-action" onclick="move('${item.id}', 'Site Ready', 'hroffice')" title="Forward to HR Site"><i class="fa-solid fa-share"></i></button><button class="btn btn-success btn-sm btn-table-action" onclick="move('${item.id}', 'Released', 'hroffice')" title="Move to Completed"><i class="fa-solid fa-circle-check"></i></button></div>`
+          : `<span class="text-muted small">-</span>`;
+        let editBtn = `<button class="btn btn-sm btn-outline-primary btn-table-action" onclick="openHROEdit('${item.id}')" title="Edit Record"><i class="fa-solid fa-pen-to-square"></i></button>`;
+        let detailsBtn = `<button class="btn btn-sm btn-outline-info btn-table-action" onclick="openPaymentDetails('${item.id}')" title="Payment Details"><i class="fa-solid fa-info-circle"></i></button>`;
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td><small class="small-info">HIRED: ${item.dateHired}</small><small class="small-info text-danger">${item.dateResigned}</small></td><td>${item.personIncharge || '-'}</td><td>${item.dateReceivedHO || '-'}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.hrOfficeTableBody)}</td><td style="white-space: normal; word-break: break-word;">${formatRemarkCell(item.payrollDisapproveRemarks, true)}</td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${detailsBtn}${receiptBtn}${editBtn}</div></td><td class="text-center">${decisionHtml}</td><td class="text-center">${completeHtml}</td></tr>`;
+      } 
+      else if(filter === 'Payroll') {
+        let payrollDecision = isViewer ? '' : `<div class="d-inline-flex align-items-center gap-1"><button class="btn btn-success btn-sm btn-table-action" onclick="handlePayrollApprove('${item.id}')" title="Approve"><i class="fa-solid fa-check"></i></button><button class="btn btn-danger btn-sm btn-table-action" onclick="handlePayrollDisapprove('${item.id}')" title="Disapprove"><i class="fa-solid fa-xmark"></i></button></div>`;
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.dateReceivedHO || '-'}</td><td><small class="small-info">${item.personIncharge || '-'}</small></td><td>${item.projectArea || '-'}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.payrollTableBody)}</td><td style="white-space: normal; word-break: break-word;">${formatRemarkCell(item.reviewerDisapproveRemarks, true)}</td><td class="text-center"><button class="btn btn-sm btn-outline-info btn-table-action" onclick="openComputationById('${item.id}')" title="Computation"><i class="fa-solid fa-calculator"></i></button></td><td class="text-accounting text-end">${renderComputationResult(item)}</td><td class="text-center">${payrollDecision}</td></tr>`;
+      } 
+      else if(filter === 'For Approval') {
+        let decisionBtns = isViewer ? '' : `<div class="d-inline-flex align-items-center gap-1"><button class="btn btn-success btn-sm btn-table-action" onclick="handleReviewerApprove('${item.id}')" title="Approve"><i class="fa-solid fa-check"></i></button><button class="btn btn-danger btn-sm btn-table-action" onclick="handleDisapprove('${item.id}')" title="Disapprove"><i class="fa-solid fa-xmark"></i></button></div>`;
+        let detailsBtn = `<button class="btn btn-sm btn-outline-info btn-table-action" onclick="openPaymentDetails('${item.id}')" title="Payment Details"><i class="fa-solid fa-info-circle"></i></button>`;
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td><small class="small-info">HIRED: ${item.dateHired || '-'}</small><small class="small-info text-danger">${item.dateResigned || '-'}</small></td><td>${item.dateReceivedHO || '-'}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.approvalTableBody)}</td><td style="white-space: normal; word-break: break-word;">${formatRemarkCell(item.accDisapproveRemarks, true)}</td><td class="text-accounting text-end">${renderComputationResult(item)}</td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${detailsBtn}${receiptBtn}</div></td><td class="text-center">${decisionBtns}</td></tr>`;
+      }
+      else if(filter === 'Accounting') {
+        let accDecision = isViewer ? '' : `<div class="d-inline-flex align-items-center gap-1"><button class="btn btn-info btn-sm btn-table-action text-white" onclick="handleAccForward('${item.id}')" title="Forward Record"><i class="fa-solid fa-share"></i></button><button class="btn btn-danger btn-sm btn-table-action" onclick="handleAccDisapprove('${item.id}')" title="Disapprove"><i class="fa-solid fa-xmark"></i></button></div>`;
+        let accEditBtn = isViewer ? '' : `<button class="btn btn-sm btn-outline-primary btn-table-action" onclick="openAccDetailsModal('${item.id}')" title="Enter Check / Voucher Details"><i class="fa-solid fa-money-check-dollar"></i></button>`;
+        let checkAmtCell = (item.checkAmount !== '' && item.checkAmount !== null && item.checkAmount !== undefined && !isNaN(parseFloat(item.checkAmount))) ? formatAccounting(item.checkAmount) : '-';
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td>${item.dateReceived || '-'}</td><td class="text-accounting text-end text-danger">${formatAccounting(item.finalPayAmount)}</td><td>${escapeHtml(item.voucherNo || '-')}</td><td>${escapeHtml(item.checkNo || '-')}</td><td>${escapeHtml(item.checkDate || '-')}</td><td class="text-accounting text-end">${checkAmtCell}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.accountingTableBody)}</td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${accEditBtn}${receiptBtn}</div></td><td class="text-center">${accDecision}</td></tr>`;
+      } 
+      else if(filter === 'Released') {
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td>${item.dateReleased || '-'}</td><td>${item.voucherNo || '-'}</td><td>${item.checkNo || '-'}</td><td>${item.checkDate || '-'}</td><td class="text-accounting text-end">${formatAccounting(item.checkAmount)}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.completedTableBody)}</td></tr>`;
+      }
+    });
+    
+    renderPaginationUI(stateKey, totalPages, filtered.length, startIndex, Math.min(startIndex + cfg.pageSize, filtered.length), tid + '-pagination', tid, filter, search);
+  }
+
+  // 3. MASTER PAGINATION RENDERER (Applies to all tables)
+  function renderPaginationUI(stateKey, totalPages, totalItems, startIdx, endIdx, containerId, tid = null, filter = null, search = "") {
+    let c = document.getElementById(containerId);
+    if (!c && stateKey === 'monitor') {
+      c = document.getElementById('pagination-container') || document.getElementById('tableBody-pagination');
+    }
+    if (!c) {
+      const targetTbodyId = tid || (stateKey === 'monitor' ? 'tableBody' : (stateKey === 'aging' ? 'agingTableBody' : null));
+      const tbodyEl = targetTbodyId ? document.getElementById(targetTbodyId) : null;
+      if (tbodyEl) {
+        const table = tbodyEl.closest('table');
+        if (table) {
+          c = document.createElement('div');
+          c.id = containerId;
+          c.className = "d-flex justify-content-center align-items-center gap-3 py-2 bg-white border-top";
+          const tableWrapper = table.closest('.table-responsive') || table;
+          tableWrapper.parentNode.insertBefore(c, tableWrapper.nextSibling);
+        }
+      }
+    }
+    if (!c) return;
+    
+    if (totalItems === 0) { 
+      c.innerHTML = ''; 
+      return; 
+    }
+    
+    const cfg = pagination[stateKey] || { page: 1, pageSize: 20 };
+    
+    // Page Size Selector
+    const sizes = [10, 20, 50, 100];
+    const sizeOpts = sizes.map(s => `<option value="${s}" ${cfg.pageSize === s ? 'selected' : ''}>${s} / page</option>`).join('');
+    
+    c.innerHTML = `
+      <div class="d-flex justify-content-between align-items-center w-100 px-3 text-muted small">
+        <div class="d-flex align-items-center gap-2">
+          <span>Showing ${startIdx + 1} to ${endIdx} of <strong class="text-dark">${totalItems}</strong></span>
+          <select onchange="changePageSize(this.value, '${stateKey}')" class="form-select form-select-sm" style="width: 100px; padding: 2px 5px; height: auto;">${sizeOpts}</select>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <button class="btn btn-sm btn-outline-primary py-0 px-2" ${cfg.page <= 1 ? 'disabled' : ''} onclick="changePage(-1, '${stateKey}')"><i class="fa-solid fa-chevron-left"></i></button>
+          <span class="fw-bold text-dark">Page ${cfg.page} of ${totalPages}</span>
+          <button class="btn btn-sm btn-outline-primary py-0 px-2" ${cfg.page >= totalPages ? 'disabled' : ''} onclick="changePage(1, '${stateKey}')"><i class="fa-solid fa-chevron-right"></i></button>
+        </div>
+      </div>
+    `;
+  }
+
+  function changePage(step, stateKey, tid = null, filter = null, search = "") { 
+    if (!pagination[stateKey]) return;
+    pagination[stateKey].page += step; 
+    renderTabByStateKey(stateKey);
+  }
+
+  function changePageSize(newSize, stateKey, tid = null, filter = null, search = "") {
+    if (!pagination[stateKey]) return;
+    pagination[stateKey].pageSize = parseInt(newSize);
+    pagination[stateKey].page = 1;
+    renderTabByStateKey(stateKey);
+  }
+
+  // =========================================================================================
+
+  function calcDaysDiff(d1, d2) {
+    if (!d1 || !d2 || d1 === '-' || d2 === '-') return '-';
+    const dt1 = new Date(d1); const dt2 = new Date(d2); dt1.setHours(0,0,0,0); dt2.setHours(0,0,0,0);
+    if (isNaN(dt1.getTime()) || isNaN(dt2.getTime())) return '-';
+    const diff = Math.floor((dt2 - dt1) / (1000 * 60 * 60 * 24));
+    return (diff >= 0 ? diff : 0) + 'd';
+  }
+
+  function calcStageAging(forwardedDate, receivedDate, todayStr) {
+    // Both dates exist -> direct difference between transfer dates
+    if (forwardedDate && forwardedDate !== '-' && receivedDate && receivedDate !== '-') {
+      return calcDaysDiff(forwardedDate, receivedDate);
+    }
+    // Forwarded, but pending receipt by next department -> time waiting in transit
+    if (forwardedDate && forwardedDate !== '-' && (!receivedDate || receivedDate === '-')) {
+      return calcDaysDiff(forwardedDate, todayStr);
+    }
+    // Direct entry at receiving department without prior forwarding record
+    if ((!forwardedDate || forwardedDate === '-') && receivedDate && receivedDate !== '-') {
+      return '0d';
+    }
+    return '-';
+  }
+
+  function getTodayDateStr() {
+    const now = new Date(); const y = now.getFullYear(); const m = String(now.getMonth() + 1).padStart(2, '0'); const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  // 4. AGING TABLE
+  function renderAgingTable(search = "") {
+    const tbody = document.getElementById('agingTableBody'); if (!tbody) return; tbody.innerHTML = '';
+    let list = rawData.filter(i => i.status !== 'Released');
+    list = list.filter(i => isDateInRange(i.dateReceivedHO) || isDateInRange(i.dateReceivedSite));
+    const projFilter = selectedProjectFilters['aging'];
+    if (projFilter) {
+      list = list.filter(i => (i.projectArea || i.project || '').trim().toUpperCase() === projFilter.toUpperCase());
+    }
+    if (search) list = list.filter(i => itemMatchesSearch(i, search));
+
+    const cfg = pagination.aging || { page: 1, pageSize: 20 };
+    const totalPages = Math.max(1, Math.ceil(list.length / cfg.pageSize));
+    if (cfg.page > totalPages) cfg.page = totalPages;
+    if (cfg.page < 1) cfg.page = 1;
+    const startIndex = (cfg.page - 1) * cfg.pageSize;
+    const pageItems = list.slice(startIndex, startIndex + cfg.pageSize);
+
+    if (list.length === 0) { 
+      tbody.innerHTML = `<tr><td colspan="20" class="text-center text-muted py-3">No pending records found.</td></tr>`; 
+      renderPaginationUI('aging', 1, 0, 0, 0, 'agingTableBody-pagination', null, null, search);
+      return; 
+    }
+
+    const todayStr = getTodayDateStr();
+    pageItems.forEach(item => {
+      let hist = {};
+      if (item.stageHistory) { try { hist = (typeof item.stageHistory === 'string') ? JSON.parse(item.stageHistory) : item.stageHistory; } catch(e) { hist = {}; } }
+
+      // Stage 1: HR Site -> HR HO
+      let s1_forwarded = hist.siteForwarded || (item.dateReceivedSite ? (item.dateReceivedHO || item.dateReceivedSite) : '-');
+      let s1_received = hist.hoReceived || item.dateReceivedHO || '-';
+      let s1_aging = '-';
+      if (item.status === 'HR Site') {
+        s1_forwarded = '-';
+        s1_received = '-';
+        s1_aging = calcDaysDiff(item.dateReceivedSite || item.dateHired, todayStr);
+      } else if (item.status === 'Pending') {
+        s1_aging = calcStageAging(s1_forwarded !== '-' ? s1_forwarded : item.dateReceivedSite, s1_received !== '-' ? s1_received : todayStr, todayStr);
+      } else {
+        s1_aging = calcStageAging(s1_forwarded, s1_received, todayStr);
+      }
+
+      // Stage 2: HR HO -> Payroll
+      const reachedPayroll = ['Payroll', 'For Approval', 'Accounting', 'HO Ready', 'Site Ready', 'Accounting Ready'].includes(item.status) || Boolean(hist.hoForwarded);
+      let s2_forwarded = hist.hoForwarded || (reachedPayroll ? (item.dateReceivedHO || todayStr) : '-');
+      let s2_received = hist.payrollReceived || (reachedPayroll ? (hist.hoForwarded || item.dateReceivedHO || todayStr) : '-');
+      let s2_aging = calcStageAging(s2_forwarded, s2_received, todayStr);
+
+      // Stage 3: Payroll -> Reviewer
+      const reachedReviewer = ['For Approval', 'Accounting', 'HO Ready', 'Site Ready', 'Accounting Ready'].includes(item.status) || Boolean(hist.payrollForwarded);
+      let s3_forwarded = hist.payrollForwarded || (reachedReviewer ? (hist.reviewerReceived || item.dateReceivedHO) : '-');
+      let s3_received = hist.reviewerReceived || (reachedReviewer ? (hist.payrollForwarded || item.dateReceivedHO) : '-');
+      let s3_aging = calcStageAging(s3_forwarded, s3_received, todayStr);
+
+      // Stage 4: Reviewer -> Accounting
+      const reachedAccounting = ['Accounting', 'HO Ready', 'Site Ready', 'Accounting Ready'].includes(item.status) || Boolean(hist.reviewerForwarded);
+      let s4_forwarded = hist.reviewerForwarded || (reachedAccounting ? (hist.accountingReceived || item.dateReceived || item.dateReceivedHO) : '-');
+      let s4_received = hist.accountingReceived || (reachedAccounting ? (item.dateReceived || hist.reviewerForwarded || item.dateReceivedHO) : '-');
+      let s4_aging = calcStageAging(s4_forwarded, s4_received, todayStr);
+
+      // Stage 5: Accounting -> HR HO
+      const reachedHOReady = ['HO Ready', 'Site Ready', 'Accounting Ready'].includes(item.status) || Boolean(hist.accountingForwarded);
+      let s5_forwarded = hist.accountingForwarded || (reachedHOReady ? (hist.hoReadyReceived || item.checkDate || item.dateReceived) : '-');
+      let s5_received = hist.hoReadyReceived || (reachedHOReady ? (hist.accountingForwarded || item.checkDate || item.dateReceived) : '-');
+      let s5_aging = calcStageAging(s5_forwarded, s5_received, todayStr);
+
+      // Stage 6: HR HO -> HR Site
+      const reachedSiteReady = ['Site Ready', 'Accounting Ready'].includes(item.status) || Boolean(hist.hoFinalForwarded);
+      let s6_forwarded = hist.hoFinalForwarded || (reachedSiteReady ? (hist.siteFinalReceived || item.checkDate || item.dateReceived) : '-');
+      let s6_received = hist.siteFinalReceived || (reachedSiteReady ? (hist.hoFinalForwarded || item.checkDate || item.dateReceived) : '-');
+      let s6_aging = calcStageAging(s6_forwarded, s6_received, todayStr);
+
+      tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-start bg-white"><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td class="bg-white">${item.projectArea || '-'}</td><td class="stage-site-cell">${s1_forwarded}</td><td class="stage-site-cell">${s1_received}</td><td class="stage-site-cell fw-bold"><span class="aging-badge">${s1_aging}</span></td><td class="stage-payroll-cell">${s2_forwarded}</td><td class="stage-payroll-cell">${s2_received}</td><td class="stage-payroll-cell fw-bold"><span class="aging-badge">${s2_aging}</span></td><td class="stage-reviewer-cell">${s3_forwarded}</td><td class="stage-reviewer-cell">${s3_received}</td><td class="stage-reviewer-cell fw-bold"><span class="aging-badge">${s3_aging}</span></td><td class="stage-accounting-cell">${s4_forwarded}</td><td class="stage-accounting-cell">${s4_received}</td><td class="stage-accounting-cell fw-bold"><span class="aging-badge">${s4_aging}</span></td><td class="stage-ho-cell">${s5_forwarded}</td><td class="stage-ho-cell">${s5_received}</td><td class="stage-ho-cell fw-bold"><span class="aging-badge">${s5_aging}</span></td><td class="stage-sitefinal-cell">${s6_forwarded}</td><td class="stage-sitefinal-cell">${s6_received}</td><td class="stage-sitefinal-cell fw-bold"><span class="aging-badge">${s6_aging}</span></td></tr>`;
+    });
+    
+    renderPaginationUI('aging', totalPages, list.length, startIndex, Math.min(startIndex + cfg.pageSize, list.length), 'agingTableBody-pagination', null, null, search);
+  }
+
+  function filterAgingTable(val) { 
+    pagination.aging.page = 1; 
+    pagination.aging.search = val || '';
+    renderAgingTable(val); 
+  }
+
+  function updateStats(d) { 
+    if (document.getElementById('statTotal')) document.getElementById('statTotal').innerText = d.length; 
+    document.getElementById('statHRSite').innerText = d.filter(i => i.status === 'HR Site' || i.status === 'Site Ready').length; 
+    document.getElementById('statPending').innerText = d.filter(i => i.status === 'Pending' || i.status === 'HO Ready').length; 
+    document.getElementById('statApproval').innerText = d.filter(i => i.status === 'For Approval').length; 
+    document.getElementById('statPayroll').innerText = d.filter(i => i.status === 'Payroll').length; 
+    document.getElementById('statAccounting').innerText = d.filter(i => i.status === 'Accounting' || i.status === 'Accounting Ready').length; 
+    document.getElementById('statCompleted').innerText = d.filter(i => i.status === 'Released').length; 
+    if (document.getElementById('statAging')) { document.getElementById('statAging').innerText = d.filter(i => i.status !== 'Released').length; }
+  }
+  
+  function parseAttachmentLinks(attachments) {
+    if (!attachments) return [];
+    return String(attachments).split(',').map(s => s.trim()).filter(Boolean);
+  }
+
+  function renderExistingEditAttachments(attachments) {
+    const container = document.getElementById('edit_existing_attachments_list');
+    if (!container) return;
+    const links = parseAttachmentLinks(attachments);
+    if (links.length === 0) {
+      container.innerHTML = '<small class="text-muted fst-italic">No saved attachments yet.</small>';
+      return;
+    }
+    container.innerHTML = links.map((url, idx) =>
+      `<div class="existing-file-item">` +
+        `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">` +
+          `<i class="fa-solid fa-paperclip me-1"></i>Attachment ${idx + 1}` +
+        `</a>` +
+        `<span class="badge bg-light text-secondary border" style="font-size:0.65rem;">Saved</span>` +
+      `</div>`
+    ).join('');
+  }
+
+  function openHROEdit(id) { 
+    const item = rawData.find(x => String(x.id) === String(id)); 
+    if(!item) return; 
+    editStagedFiles = []; renderStagedList('edit');
+    const editFileInput = document.getElementById('edit_files');
+    if (editFileInput) editFileInput.value = '';
+    renderExistingEditAttachments(item.attachments);
+    document.getElementById('edit_id').value = item.id; 
+    const nameParts = item.name.split(', '); document.getElementById('edit_lastName').value = nameParts[0] || '';
+    const firstMid = nameParts[1] || '';
+    if (firstMid.includes(' | ')) { const subParts = firstMid.split(' | '); document.getElementById('edit_firstName').value = subParts[0].trim(); document.getElementById('edit_middleName').value = subParts[1].trim(); } else { const arr = firstMid.split(' '); if (arr.length > 1) { const m = arr.pop(); document.getElementById('edit_middleName').value = m; document.getElementById('edit_firstName').value = arr.join(' '); } else { document.getElementById('edit_firstName').value = firstMid; document.getElementById('edit_middleName').value = ''; } }
+    document.getElementById('edit_birthDate').value = item.birthDate || ''; document.getElementById('edit_tin').value = item.tin || ''; document.getElementById('edit_personIncharge').value = item.personIncharge || ''; document.getElementById('edit_projectArea').value = item.projectArea || ''; document.getElementById('edit_dateHired').value = item.dateHired || ''; document.getElementById('edit_dateReceivedHO').value = item.dateReceivedHO || ''; document.getElementById('edit_dateReceivedSite').value = item.dateReceivedSite || ''; document.getElementById('edit_remarks').value = item.remarks || '';
+    if (item.dateResigned) { const match = item.dateResigned.match(/^(.*?) \((.*?)\)$/); if (match) { document.getElementById('edit_sepReason').value = match[1]; document.getElementById('edit_sepDate').value = match[2]; } }
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show(); 
+  }
+
+  function setCompFormReadOnly(readOnly) {
+    compFieldList.forEach(f => {
+      const el = document.getElementById('c_' + f);
+      if (el) el.readOnly = readOnly;
+    });
+    const elGross = document.getElementById('c_Gross'); if (elGross) elGross.readOnly = true;
+    const elDed = document.getElementById('c_TotalDed'); if (elDed) elDed.readOnly = true;
+    const elNet = document.getElementById('c_NetPay'); if (elNet) elNet.readOnly = true;
+    const saveBtn = document.querySelector("#page-computation .text-end");
+    if (saveBtn) saveBtn.style.display = (!readOnly && userRole !== 'Viewer') ? 'block' : 'none';
+  }
+
+  function populateCompFormFromData(data) {
+    compFieldList.forEach(f => {
+      const el = document.getElementById('c_' + f);
+      if (el) {
+        el.value = (data && data[f] !== undefined)
+          ? (['Gross', 'TotalDed', 'NetPay'].includes(f) ? formatAccounting(data[f]) : data[f])
+          : '';
+      }
+    });
+    calculateGross();
+    calculateDeductions();
+    calculateNetPay();
+    if (data && data.NetPay !== undefined && cleanVal(document.getElementById('c_NetPay') && document.getElementById('c_NetPay').value) === 0 && cleanVal(data.NetPay) !== 0) {
+      const gFmt = formatAccounting(data.Gross || 0);
+      const dFmt = formatAccounting(data.TotalDed || 0);
+      const nFmt = formatAccounting(data.NetPay);
+      const elGross = document.getElementById('c_Gross'); if (elGross) elGross.value = gFmt;
+      const dispGross = document.getElementById('compGrossDisplay'); if (dispGross) dispGross.innerText = gFmt;
+      const elDed = document.getElementById('c_TotalDed'); if (elDed) elDed.value = dFmt;
+      const dispDed = document.getElementById('compDedDisplay'); if (dispDed) dispDed.innerText = dFmt;
+      const elNet = document.getElementById('c_NetPay'); if (elNet) elNet.value = nFmt;
+    }
+  }
+
+  function renderCompHistoryBar(item) {
+    const bar = document.getElementById('compHistoryBar');
+    const pillsEl = document.getElementById('compHistoryPills');
+    const modeBadge = document.getElementById('compModeBadge');
+    const addBtn = document.getElementById('btnAddNewComp');
+    const hist = getComputationHistory(item && item.computation);
+
+    if (!bar) return;
+    if (hist.length === 0 && compEditMode === 'new') {
+      bar.classList.add('d-none');
+      bar.classList.remove('d-flex');
+      if (pillsEl) pillsEl.innerHTML = '';
+      if (addBtn) addBtn.style.display = 'none';
+      return;
+    }
+
+    bar.classList.remove('d-none');
+    bar.classList.add('d-flex');
+
+    if (pillsEl) {
+      pillsEl.innerHTML = hist.map((entry, idx) => {
+        const ord = formatCompOrdinal(entry.seq || (idx + 1));
+        const amt = formatAccounting(cleanVal(entry.NetPay));
+        const activeCls = (compEditMode === 'view' && compViewingIndex === idx) ? 'btn-primary' : 'btn-outline-secondary';
+        return `<button type="button" class="btn btn-sm ${activeCls} py-0 px-2" style="font-size: 0.72rem;" onclick="viewComputationRevision(${idx})">${escapeHtml(ord + ': ' + amt)}</button>`;
+      }).join('');
+    }
+
+    if (modeBadge) {
+      if (compEditMode === 'new') {
+        modeBadge.className = 'badge bg-primary';
+        modeBadge.innerText = `Adding ${formatCompOrdinal(hist.length + 1)} Comp`;
+      } else if (hist.length > 0 && compViewingIndex >= 0 && hist[compViewingIndex]) {
+        const viewOrd = formatCompOrdinal(hist[compViewingIndex].seq || (compViewingIndex + 1));
+        modeBadge.className = 'badge bg-secondary';
+        modeBadge.innerText = `Viewing ${viewOrd} Comp (Read-Only)`;
+      } else {
+        modeBadge.className = 'badge bg-secondary';
+        modeBadge.innerText = 'View Only';
+      }
+    }
+
+    if (addBtn) {
+      addBtn.style.display = (userRole !== 'Viewer' && compEditMode === 'view' && hist.length > 0) ? 'inline-block' : 'none';
+    }
+  }
+
+  function viewComputationRevision(index) {
+    const idEl = document.getElementById('compActiveId');
+    const id = idEl ? idEl.value : '';
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+    const hist = getComputationHistory(item.computation);
+    if (index < 0 || index >= hist.length) return;
+    compEditMode = 'view';
+    compViewingIndex = index;
+    populateCompFormFromData(hist[index]);
+    setCompFormReadOnly(true);
+    renderCompHistoryBar(item);
+  }
+
+  function startNewComputationMode(item) {
+    compEditMode = 'new';
+    compViewingIndex = -1;
+    populateCompFormFromData(null);
+    setCompFormReadOnly(false);
+    renderCompHistoryBar(item);
+  }
+
+  function promptAddAnotherComputation() {
+    if (userRole === 'Viewer') return;
+    const idEl = document.getElementById('compActiveId');
+    const id = idEl ? idEl.value : '';
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+    const hist = getComputationHistory(item.computation);
+    if (hist.length === 0) return;
+
+    const latest = hist[hist.length - 1];
+    const latestOrd = formatCompOrdinal(latest.seq || hist.length);
+    const latestNet = formatAccounting(cleanVal(latest.NetPay));
+    const nextOrd = formatCompOrdinal(hist.length + 1);
+    const cleanName = item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
+
+    showAppConfirm({
+      title: "Add Another Computation?",
+      icon: "fa-solid fa-calculator text-primary me-2",
+      empName: cleanName,
+      empDetails: `Saved: ${hist.length} (${latestOrd}: ${latestNet})`,
+      message: `This employee already has a saved computation. Do you want to add another computation (<strong>${nextOrd}</strong>)? Previous computations will remain stacked in <strong>Comp. Result</strong>.`,
+      confirmText: `Add ${nextOrd} Comp`,
+      confirmClass: "btn btn-sm btn-primary fw-semibold px-3",
+      confirmIcon: "fa-solid fa-plus me-1",
+      onConfirm: () => startNewComputationMode(item)
+    });
+  }
+
+  function openComputationById(id) { 
+    const item = rawData.find(x => String(x.id) === String(id)); 
+    if (!item) return; 
+    const isViewer = userRole === "Viewer"; 
+    
+    const activeKey = getActivePageKey();
+    if (activeKey && activeKey !== 'computation') {
+      compReturnPage = activeKey;
+    }
+
+    document.getElementById('compActiveId').value = id; 
+    document.getElementById('compNameLabel').innerText = item.name.replace(' | ', ' '); 
+
+    const hist = getComputationHistory(item.computation);
+    switchPage('computation'); 
+
+    if (hist.length === 0) {
+      if (isViewer) {
+        compEditMode = 'view';
+        compViewingIndex = -1;
+        populateCompFormFromData(null);
+        setCompFormReadOnly(true);
+        renderCompHistoryBar(item);
+      } else {
+        startNewComputationMode(item);
+      }
+    } else {
+      viewComputationRevision(hist.length - 1);
+      if (!isViewer) {
+        promptAddAnotherComputation();
+      }
+    }
+  }
+  
+  function populateProjectFilters() {
+    const pages = ['monitor', 'hrsite', 'hroffice', 'payroll', 'approval', 'accounting', 'completed', 'aging'];
+    const projects = [...new Set(rawData.map(i => (i.projectArea || i.project || '').trim()).filter(p => p !== '' && p !== '-'))].sort();
+
+    pages.forEach(p => {
+      const el = document.getElementById('f-project-' + p);
+      if (!el) return;
+      const currentVal = selectedProjectFilters[p] || el.value;
+      let opts = '<option value="">All Projects</option>';
+      projects.forEach(proj => {
+        opts += '<option value="' + proj + '"' + (currentVal === proj ? ' selected' : '') + '>' + proj + '</option>';
+      });
+      el.innerHTML = opts;
+      if (currentVal && projects.includes(currentVal)) {
+        el.value = currentVal;
+      }
+    });
+  }
+
+  function handleProjectFilterChange(page) {
+    const el = document.getElementById('f-project-' + page);
+    const val = el ? el.value.trim() : '';
+    selectedProjectFilters[page] = val;
+
+    const stateKeyMap = { 'hrsite': 'hrsite', 'hroffice': 'hroffice', 'payroll': 'payroll', 'approval': 'approval', 'accounting': 'accounting', 'completed': 'completed', 'monitor': 'monitor', 'aging': 'aging' };
+    if (stateKeyMap[page] && pagination[stateKeyMap[page]]) {
+      pagination[stateKeyMap[page]].page = 1;
+    }
+    renderTabByStateKey(page);
+  }
+
+  function handleDateFilterChange(page) {
+    const startEl = document.getElementById(`f-start-${page}`);
+    const endEl = document.getElementById(`f-end-${page}`);
+    const s = startEl ? startEl.value : '';
+    const e = endEl ? endEl.value : '';
+
+    if (s && e) {
+      startDateFilter = new Date(s);
+      startDateFilter.setHours(0, 0, 0, 0);
+      endDateFilter = new Date(e);
+      endDateFilter.setHours(23, 59, 59, 999);
+
+      const stateKeyMap = {
+        'hrsite': 'hrsite',
+        'hroffice': 'hroffice',
+        'payroll': 'payroll',
+        'approval': 'approval',
+        'accounting': 'accounting',
+        'completed': 'completed',
+        'monitor': 'monitor',
+        'aging': 'aging'
+      };
+      if (stateKeyMap[page] && pagination[stateKeyMap[page]]) {
+        pagination[stateKeyMap[page]].page = 1;
+      }
+      loadData();
+    } else if (!s && !e && (startDateFilter !== null || endDateFilter !== null)) {
+      resetFilters(page);
+    }
+  }
+
+  function exportToExcel(tid, fn) {
+    const pageMap = {
+      'tableBody': 'monitor',
+      'hrSiteTableBody': 'hrsite',
+      'hrOfficeTableBody': 'hroffice',
+      'payrollTableBody': 'payroll',
+      'approvalTableBody': 'approval',
+      'accountingTableBody': 'accounting',
+      'completedTableBody': 'completed',
+      'agingTableBody': 'aging'
+    };
+    const page = pageMap[tid] || 'monitor';
+
+    // Auto-read active date inputs for this tab
+    const startInput = document.getElementById(`f-start-${page}`);
+    const endInput = document.getElementById(`f-end-${page}`);
+    const s = startInput ? startInput.value : '';
+    const e = endInput ? endInput.value : '';
+
+    if (s && !e) {
+      showAppAlert("Please select an end date (To:) or clear the start date to export.", "warning", "Incomplete Date Range");
+      return;
+    } else if (!s && e) {
+      showAppAlert("Please select a start date (From:) or clear the end date to export.", "warning", "Incomplete Date Range");
+      return;
+    }
+
+    const cleanTitle = fn ? fn.replace(/_/g, ' ') : 'Table Data';
+    const activeProj = selectedProjectFilters[page] || '';
+    const projInfo = activeProj 
+      ? `<div class="p-2 mt-2 bg-light border" style="border-radius: 2px;"><small class="text-secondary d-block"><i class="fa-solid fa-folder me-1 text-primary"></i> Project:</small><span class="fw-semibold text-dark">${activeProj}</span></div>`
+      : '';
+    const rangeInfo = (s && e) 
+      ? `<div class="p-2 mt-2 bg-light border" style="border-radius: 2px;"><small class="text-secondary d-block"><i class="fa-regular fa-calendar me-1 text-primary"></i> Date Range:</small><span class="fw-semibold text-dark">${s}</span> to <span class="fw-semibold text-dark">${e}</span></div>`
+      : `<div class="p-2 mt-2 bg-light border" style="border-radius: 2px;"><small class="text-secondary d-block"><i class="fa-solid fa-database me-1 text-secondary"></i> Scope:</small><span class="fw-semibold text-dark">All Available Records (Full Dataset)</span></div>`;
+
+    showAppConfirm({
+      title: "Export to Excel",
+      icon: "fa-solid fa-file-excel text-success me-2",
+      message: `Are you sure you want to export <strong>${cleanTitle}</strong> to a CSV spreadsheet?${projInfo}${rangeInfo}`,
+      confirmText: "Download CSV",
+      confirmClass: "btn btn-sm btn-success fw-semibold px-3",
+      confirmIcon: "fa-solid fa-file-arrow-down me-1",
+      onConfirm: () => {
+        executeExport(tid, fn, page, s, e);
+      }
+    });
+  }
+
+  function executeExport(tid, fn, page, s, e) {
+    if (s && e) {
+      const newStart = new Date(s);
+      newStart.setHours(0, 0, 0, 0);
+      const newEnd = new Date(e);
+      newEnd.setHours(23, 59, 59, 999);
+      startDateFilter = newStart;
+      endDateFilter = newEnd;
+    } else {
+      startDateFilter = null;
+      endDateFilter = null;
+    }
+
+    // Temporarily expand pagination so all matching records are exported
+    const savedPage = (pagination[page] && pagination[page].page) ? pagination[page].page : 1;
+    const savedSize = (pagination[page] && pagination[page].pageSize) ? pagination[page].pageSize : 20;
+
+    if (pagination[page]) {
+      pagination[page].pageSize = 999999;
+      pagination[page].page = 1;
+      renderTabByStateKey(page);
+    }
+
+    try {
+      const tbody = document.getElementById(tid);
+      if (!tbody || tbody.rows.length === 0) {
+        showAppAlert("No records found to export.", "info", "Empty Export");
+        return;
+      }
+
+      // Check if single row is a "no records" placeholder
+      if (tbody.rows.length === 1 && tbody.rows[0].cells.length === 1) {
+        const singleText = String(tbody.rows[0].cells[0].innerText || '').toLowerCase();
+        if (singleText.includes("no pending") || singleText.includes("no records") || singleText.includes("no matching")) {
+          showAppAlert("No records found to export.", "info", "Empty Export");
+          return;
+        }
+      }
+
+      let csv = [];
+      const table = tbody.closest('table');
+
+      function extractEmpDetails(tr, cell) {
+        try {
+          const rowId = tr ? tr.getAttribute('data-id') : null;
+          const item = rowId && Array.isArray(rawData) ? rawData.find(x => String(x.id) === String(rowId)) : null;
+          if (item) {
+            const cleanName = String(item.name || '').replace(/\s*\|\s*/g, ' ').trim();
+            const rawTin = item.tin != null ? String(item.tin).trim() : '';
+            const tin = rawTin && rawTin !== '-' ? rawTin : '-';
+            let rawBday = '';
+            if (item.birthDate instanceof Date) {
+              const y = item.birthDate.getFullYear();
+              const m = String(item.birthDate.getMonth() + 1).padStart(2, '0');
+              const d = String(item.birthDate.getDate()).padStart(2, '0');
+              rawBday = `${y}-${m}-${d}`;
+            } else if (item.birthDate != null) {
+              rawBday = String(item.birthDate).trim();
+            }
+            const bday = rawBday && rawBday !== '-' ? rawBday : '-';
+            return { name: cleanName, tin: tin, bday: bday };
+          }
+        } catch (err) {
+          console.warn("Error looking up item:", err);
+        }
+
+        let empName = '';
+        let tin = '-';
+        let bday = '-';
+        if (cell) {
+          try {
+            const nameDiv = cell.querySelector('.fw-semibold');
+            if (nameDiv) {
+              empName = (nameDiv.childNodes[0] ? nameDiv.childNodes[0].textContent : nameDiv.innerText || '').trim();
+            }
+            const smalls = cell.querySelectorAll('small');
+            smalls.forEach(s => {
+              const txt = String(s.innerText || '').trim();
+              if (/^TIN:/i.test(txt)) tin = txt.replace(/^TIN:\s*/i, '').trim();
+              else if (/^BDAY:/i.test(txt)) bday = txt.replace(/^BDAY:\s*/i, '').trim();
+            });
+            if (!empName || tin === '-' || bday === '-') {
+              const text = String(cell.innerText || '').replace(/\s+/g, ' ').trim();
+              const tinMatch = text.match(/TIN:\s*([^B\n]+?)(?=\s*BDAY:|$)/i);
+              if (tinMatch && tin === '-') tin = tinMatch[1].trim();
+              const bdayMatch = text.match(/BDAY:\s*([^\s\n]+)/i);
+              if (bdayMatch && bday === '-') bday = bdayMatch[1].trim();
+              if (!empName) {
+                const beforeTin = text.split(/TIN:/i)[0] || '';
+                empName = beforeTin.replace(/[^\w\s,\.\-]/g, '').trim();
+              }
+            }
+          } catch (e) {
+            console.warn("Error parsing cell DOM:", e);
+          }
+        }
+        return { 
+          name: String(empName || '').trim(), 
+          tin: String(tin || '-').trim(), 
+          bday: String(bday || '-').trim() 
+        };
+      }
+
+      function extractStageRemarks(tr, stageKeys) {
+        const rowId = tr ? tr.getAttribute('data-id') : null;
+        const item = rowId && Array.isArray(rawData) ? rawData.find(x => String(x.id) === String(rowId)) : null;
+        return stageKeys.map(key => {
+          const cfg = UNIFIED_REMARK_STAGES[key];
+          if (!cfg || !item) return '';
+          const raw = item[cfg.field];
+          if (raw === null || raw === undefined) return '';
+          return String(raw).trim();
+        });
+      }
+
+      function extractCompResultForExport(tr) {
+        const rowId = tr ? tr.getAttribute('data-id') : null;
+        const item = rowId && Array.isArray(rawData) ? rawData.find(x => String(x.id) === String(rowId)) : null;
+        const hist = getComputationHistory(item && item.computation);
+        if (hist.length === 0) return '-';
+        return hist.map((entry, idx) => {
+          const ord = formatCompOrdinal(entry.seq || (idx + 1));
+          return ord + ': ' + formatAccounting(cleanVal(entry.NetPay));
+        }).join(' | ');
+      }
+
+      if (tid === 'agingTableBody') {
+        csv.push(['"Employee Name"', '"TIN"', '"Birthday"', '"Project"', '"Site Date Forwarded"', '"HR HO Date Received"', '"Site-HO Aging"', '"HR HO Date Forwarded"', '"Payroll Date Received"', '"HO-Payroll Aging"', '"Payroll Date Forwarded"', '"Reviewer Date Received"', '"Payroll-Reviewer Aging"', '"Reviewer Date Forwarded"', '"Accounting Date Received"', '"Reviewer-Accounting Aging"', '"Accounting Date Forwarded"', '"HR HO Date Received"', '"Accounting-HO Aging"', '"HR HO Date Forwarded"', '"HR SITE Date Received"', '"HO-Site Aging"'].join(","));
+        for (let i = 0; i < tbody.rows.length; i++) {
+          const tr = tbody.rows[i];
+          const cols = tr.cells;
+          if (cols.length < 2) continue;
+          const details = extractEmpDetails(tr, cols[0]);
+          const row = [
+            '"' + String(details.name || '').replace(/"/g, '""') + '"',
+            '"' + String(details.tin || '-').replace(/"/g, '""') + '"',
+            '"' + String(details.bday || '-').replace(/"/g, '""') + '"'
+          ];
+          for (let j = 1; j < cols.length; j++) {
+            row.push('"' + String(cols[j].innerText || '').replace(/\n/g, " ").replace(/"/g, '""').trim() + '"');
+          }
+          csv.push(row.join(","));
+        }
+      } else {
+        const headers = table ? table.querySelectorAll('thead th') : [];
+        const hr = [];
+        const colIndices = [];
+
+        headers.forEach((h, idx) => {
+          let rawText = String(h.textContent || h.innerText || '').replace(/\s+/g, ' ').trim();
+          let upper = rawText.toUpperCase();
+          if (upper === "" || upper === "#") return;
+          if (upper.includes("ACTION") || upper.includes("DECISION") || upper.includes("FORWARD") || upper.includes("RECEIPT") || upper === "COMPUTATION") return;
+
+          if (upper.includes("EMPLOYEE") || upper.includes("DETAILS")) {
+            hr.push('"Employee Name"');
+            hr.push('"TIN"');
+            hr.push('"Birthday"');
+            colIndices.push({ idx: idx, isEmpDetails: true, isStageRemarks: false, isCompResult: false });
+          } else if (upper === "STAGE REMARKS") {
+            const stageKeys = TABLE_STAGE_REMARK_KEYS[tid] || Object.keys(UNIFIED_REMARK_STAGES);
+            stageKeys.forEach(k => {
+              const cfg = UNIFIED_REMARK_STAGES[k];
+              const colLabel = (cfg && cfg.exportHeader) ? cfg.exportHeader : k;
+              hr.push('"' + colLabel.replace(/"/g, '""') + '"');
+            });
+            colIndices.push({ idx: idx, isEmpDetails: false, isStageRemarks: true, isCompResult: false, stageKeys: stageKeys });
+          } else if (upper === "COMP. RESULT") {
+            hr.push('"' + rawText.replace(/"/g, '""') + '"');
+            colIndices.push({ idx: idx, isEmpDetails: false, isStageRemarks: false, isCompResult: true });
+          } else {
+            hr.push('"' + rawText.replace(/"/g, '""') + '"');
+            colIndices.push({ idx: idx, isEmpDetails: false, isStageRemarks: false, isCompResult: false });
+          }
+        });
+        csv.push(hr.join(","));
+
+        for (let i = 0; i < tbody.rows.length; i++) {
+          const tr = tbody.rows[i];
+          const cols = tr.cells;
+          if (cols.length < 2) continue;
+          const row = [];
+
+          colIndices.forEach(colInfo => {
+            const cell = cols[colInfo.idx];
+            if (!cell) {
+              if (colInfo.isEmpDetails) {
+                row.push('""', '""', '""');
+              } else if (colInfo.isStageRemarks) {
+                colInfo.stageKeys.forEach(() => row.push('""'));
+              } else {
+                row.push('""');
+              }
+              return;
+            }
+
+            if (colInfo.isEmpDetails) {
+              const details = extractEmpDetails(tr, cell);
+              row.push('"' + String(details.name || '').replace(/"/g, '""') + '"');
+              row.push('"' + String(details.tin || '-').replace(/"/g, '""') + '"');
+              row.push('"' + String(details.bday || '-').replace(/"/g, '""') + '"');
+            } else if (colInfo.isStageRemarks) {
+              const stageVals = extractStageRemarks(tr, colInfo.stageKeys);
+              stageVals.forEach(v => {
+                row.push('"' + String(v || '').replace(/\r?\n|\r/g, " ").replace(/"/g, '""').trim() + '"');
+              });
+            } else if (colInfo.isCompResult) {
+              const compSummary = extractCompResultForExport(tr);
+              row.push('"' + String(compSummary || '-').replace(/\r?\n|\r/g, " ").replace(/"/g, '""').trim() + '"');
+            } else {
+              let val = String(cell.innerText || '').trim();
+              const inp = cell.querySelector('input, select, textarea');
+              if (inp && (!val || val === '')) {
+                val = inp.value != null ? String(inp.value) : '';
+              }
+              row.push('"' + String(val || '').replace(/\n/g, " ").replace(/"/g, '""').trim() + '"');
+            }
+          });
+
+          csv.push(row.join(","));
+        }
+      }
+
+      const blob = new Blob(["\uFEFF" + csv.join("\n")], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.setAttribute("download", fn + ".csv");
+      link.click();
+    } catch (err) {
+      console.error("Export Error:", err);
+      showAppAlert("Export error: " + err.message, "danger", "Export Failed");
+    } finally {
+      // Always restore original pagination view
+      if (pagination[page]) {
+        pagination[page].pageSize = savedSize;
+        pagination[page].page = savedPage;
+        renderTabByStateKey(page);
+      }
+    }
+  }
+
+
+  function isDateInRange(ds) { if(!startDateFilter || !endDateFilter) return true; if(!ds || ds === '-') return false; const d = new Date(ds); d.setHours(12,0,0,0); return d >= startDateFilter && d <= endDateFilter; }
+  function applyFilters(page) { 
+    const s = document.getElementById(`f-start-${page}`).value, e = document.getElementById(`f-end-${page}`).value; 
+    if(!s || !e) { 
+      showAppAlert("Please select both a start date and an end date to apply the filter.", "warning", "Select Date Range"); 
+      return; 
+    } 
+    startDateFilter = new Date(s); startDateFilter.setHours(0,0,0,0); endDateFilter = new Date(e); endDateFilter.setHours(23,59,59,999); 
+    
+    // Reset page for the specific tab
+    const stateKeyMap = { 'hrsite': 'hrsite', 'hroffice': 'hroffice', 'payroll': 'payroll', 'approval': 'approval', 'accounting': 'accounting', 'completed': 'completed', 'monitor': 'monitor', 'aging': 'aging' };
+    if (stateKeyMap[page]) pagination[stateKeyMap[page]].page = 1;
+    
+    loadData(); 
+  }
+  function resetFilters(page) { 
+    const sEl = document.getElementById('f-start-' + page);
+    const eEl = document.getElementById('f-end-' + page);
+    const pEl = document.getElementById('f-project-' + page);
+    if (sEl) sEl.value = ''; 
+    if (eEl) eEl.value = ''; 
+    if (pEl) pEl.value = ''; 
+    startDateFilter = null; 
+    endDateFilter = null; 
+    selectedProjectFilters[page] = '';
+    const stateKeyMap = { 'hrsite': 'hrsite', 'hroffice': 'hroffice', 'payroll': 'payroll', 'approval': 'approval', 'accounting': 'accounting', 'completed': 'completed', 'monitor': 'monitor', 'aging': 'aging' };
+    if (stateKeyMap[page] && pagination[stateKeyMap[page]]) pagination[stateKeyMap[page]].page = 1;
+    loadData(); 
+  }
+  function togglePassword(inputId, btn) { const input = document.getElementById(inputId), icon = btn.querySelector('i'); if (input.type === 'password') { input.type = 'text'; icon.classList.replace('fa-eye', 'fa-eye-slash'); } else { input.type = 'password'; icon.classList.replace('fa-eye-slash', 'fa-eye'); } }
+  function filterT(tid, v) { 
+    pagination.monitor.page = 1; 
+    pagination.monitor.search = v || '';
+    renderMainTable(); 
+  }
+  function filterFilteredTable(tid, s, v) { 
+     const stateMap = { 'hrSiteTableBody':'hrsite', 'hrOfficeTableBody':'hroffice', 'payrollTableBody':'payroll', 'approvalTableBody':'approval', 'accountingTableBody':'accounting', 'completedTableBody':'completed' };
+     const stateKey = stateMap[tid] || s;
+     if (pagination[stateKey]) {
+       pagination[stateKey].page = 1;
+       pagination[stateKey].search = v || '';
+     }
+     renderFilteredTable(tid, s, stateKey, v); 
+  }
+</script>
