@@ -231,14 +231,17 @@ function updateStatus(id, newValue, user, hoRemarks, remarkUpdate) {
   if (!row) return;
 
   const prevStatus = s.getRange(row, 5).getValue();
+  const isReturningFromCompleted = (prevStatus === 'Released' && newValue !== 'Released');
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
   s.getRange(row, 5).setValue(newValue);
   if (newValue === 'Released') s.getRange(row, 12).setValue(today);
+  if (isReturningFromCompleted) s.getRange(row, 12).setValue("");
   if (newValue === 'Accounting') s.getRange(row, 8).setValue(today);
 
   const histCell = s.getRange(row, 23);
   let stageHist = {};
   try { if (histCell.getValue()) stageHist = JSON.parse(histCell.getValue()); } catch (e) { }
+  if (isReturningFromCompleted) { delete stageHist.releasedDate; }
 
   if (newValue === 'Payroll') { stageHist.hoForwarded = stageHist.hoForwarded || today; stageHist.payrollReceived = stageHist.payrollReceived || today; }
   else if (newValue === 'For Approval') { stageHist.payrollForwarded = stageHist.payrollForwarded || today; stageHist.reviewerReceived = stageHist.reviewerReceived || today; }
@@ -282,7 +285,8 @@ function updateStatus(id, newValue, user, hoRemarks, remarkUpdate) {
   }
 
   const empName = s.getRange(row, 2).getValue();
-  logActivity(user, "Status Update: Moved " + empName.replace('|', '') + " to " + newValue + (logParts.length ? " | " + logParts.join(" | ") : ""));
+  const actionPrefix = isReturningFromCompleted ? "Returned from Completed: Moved " : "Status Update: Moved ";
+  logActivity(user, actionPrefix + empName.replace('|', '') + " to " + newValue + (logParts.length ? " | " + logParts.join(" | ") : ""));
   return "Updated";
 }
 

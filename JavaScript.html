@@ -156,9 +156,9 @@
     tableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
     hrSiteTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
     hrOfficeTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward'],
-    payrollTableBody: ['site', 'hoApprove'],
-    approvalTableBody: ['site', 'hoApprove', 'payrollApprove'],
-    accountingTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove'],
+    payrollTableBody: ['site', 'hoApprove', 'hoForward'],
+    approvalTableBody: ['site', 'hoApprove', 'payrollApprove', 'hoForward'],
+    accountingTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'hoForward'],
     completedTableBody: ['site', 'hoApprove', 'payrollApprove', 'reviewerApprove', 'accounting', 'hoForward']
   };
   function renderUnifiedRemarks(item, stageKeys, returnEmptyWhenNone) {
@@ -1008,6 +1008,92 @@
       })
       .updateAccountingDetails(id, vch, chk, dt, amt, getCurrUser());
   }
+
+  const RETURN_STAGE_LABELS = {
+    'HR Site': 'HR Site (Initial Entry)',
+    'Pending': 'HR Office (Pending Approval)',
+    'Payroll': 'Payroll List',
+    'For Approval': 'Reviewer Tab',
+    'Accounting': 'Accounting List',
+    'HO Ready': 'HR Office (HO Ready)',
+    'Site Ready': 'HR Site (Site Ready)'
+  };
+
+  function openReturnCompletedModal(id) {
+    if (userRole === 'Viewer') return;
+    const item = rawData.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const idEl = document.getElementById('returnCompletedId');
+    const nameEl = document.getElementById('returnCompletedEmpName');
+    const subEl = document.getElementById('returnCompletedEmpSub');
+    const stageEl = document.getElementById('returnTargetStage');
+    const errEl = document.getElementById('returnStageError');
+    const remEl = document.getElementById('returnRemarksInput');
+    const confirmBtn = document.getElementById('returnCompletedConfirmBtn');
+
+    if (idEl) idEl.value = item.id;
+    if (nameEl) nameEl.innerText = item.name ? item.name.replace(/\s*\|\s*/g, ' ') : ('Employee #' + id);
+    if (subEl) {
+      const projText = item.projectArea ? 'Project: ' + item.projectArea : 'Project: -';
+      const relText = 'Released: ' + (item.dateReleased || '-');
+      subEl.innerText = projText + ' | ' + relText;
+    }
+    if (stageEl) stageEl.value = '';
+    if (errEl) errEl.style.display = 'none';
+    if (remEl) remEl.value = '';
+    if (confirmBtn) confirmBtn.disabled = false;
+
+    const modalEl = document.getElementById('returnCompletedModal');
+    if (modalEl) {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+  }
+
+  function confirmReturnCompleted() {
+    const id = (document.getElementById('returnCompletedId') || {}).value || '';
+    if (!id) return;
+
+    const stageEl = document.getElementById('returnTargetStage');
+    const errEl = document.getElementById('returnStageError');
+    const remEl = document.getElementById('returnRemarksInput');
+    const confirmBtn = document.getElementById('returnCompletedConfirmBtn');
+
+    const targetStage = String((stageEl && stageEl.value) || '').trim();
+    if (!targetStage) {
+      if (errEl) errEl.style.display = 'block';
+      return;
+    }
+    if (errEl) errEl.style.display = 'none';
+
+    const remarksVal = String((remEl && remEl.value) || '').trim();
+    const hoRemArg = remarksVal !== '' ? remarksVal : null;
+    const stageLabel = RETURN_STAGE_LABELS[targetStage] || targetStage;
+
+    if (confirmBtn) confirmBtn.disabled = true;
+    document.getElementById('loader').style.display = 'block';
+
+    google.script.run
+      .withSuccessHandler(() => {
+        if (confirmBtn) confirmBtn.disabled = false;
+        document.getElementById('loader').style.display = 'none';
+
+        const modalEl = document.getElementById('returnCompletedModal');
+        if (modalEl) {
+          const modal = bootstrap.Modal.getInstance(modalEl);
+          if (modal) modal.hide();
+        }
+
+        loadData();
+        showAppAlert('Record has been sent back to <strong>' + escapeHtml(stageLabel) + '</strong>.', 'success', 'Record Returned');
+      })
+      .withFailureHandler((err) => {
+        if (confirmBtn) confirmBtn.disabled = false;
+        document.getElementById('loader').style.display = 'none';
+        showAppAlert('Failed to send back record: ' + (err && err.message ? err.message : err), 'error', 'Return Error');
+      })
+      .updateStatus(id, targetStage, getCurrUser(), hoRemArg);
+  }
   function handleDecision(id, dec) { 
     const item = rawData.find(x => String(x.id) === String(id));
     const cleanName = item && item.name ? item.name.replace(' | ', ' ') : ('Employee #' + id);
@@ -1666,8 +1752,8 @@
   function loadData() { 
     document.getElementById('loader').style.display = 'block'; 
     google.script.run.withSuccessHandler(d => { 
-      rawData = d; 
-      updateStats(d);
+      rawData = sortRecordsLatestFirst(Array.isArray(d) ? d : [], 'monitor'); 
+      updateStats(rawData);
       populateProjectFilters();
       
       const activeTabs = ['dashboard', 'monitor', 'hrsite', 'hroffice', 'approval', 'payroll', 'accounting', 'completed', 'aging', 'computation']
@@ -1960,6 +2046,58 @@
     return false;
   }
 
+  function parseRecordDateMs(dateStr) {
+    if (dateStr === null || dateStr === undefined) return 0;
+    const s = String(dateStr).trim();
+    if (!s || s === '-') return 0;
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (iso) {
+      return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    }
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function getRecordIdTimestamp(item) {
+    if (!item || !item.id) return 0;
+    const m = String(item.id).trim().match(/^ID-(\d{10,})$/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function getRecordReceivedTimestamp(item, tableKey) {
+    if (!item) return 0;
+    const key = String(tableKey || '').toLowerCase();
+    if (key === 'accounting' || key === 'accountingtablebody') {
+      return parseRecordDateMs(item.dateReceived) ||
+        parseRecordDateMs(item.dateReceivedHO) ||
+        parseRecordDateMs(item.dateReceivedSite);
+    }
+    if (key === 'hrsite' || key === 'hrsitetablebody') {
+      return parseRecordDateMs(item.dateReceivedSite) ||
+        parseRecordDateMs(item.dateReceivedHO);
+    }
+    if (
+      key === 'hroffice' || key === 'hrofficetablebody' ||
+      key === 'payroll' || key === 'payrolltablebody' ||
+      key === 'approval' || key === 'approvaltablebody'
+    ) {
+      return parseRecordDateMs(item.dateReceivedHO) ||
+        parseRecordDateMs(item.dateReceivedSite);
+    }
+    return Math.max(parseRecordDateMs(item.dateReceivedHO), parseRecordDateMs(item.dateReceivedSite)) ||
+      parseRecordDateMs(item.dateReceived) ||
+      parseRecordDateMs(item.dateReleased);
+  }
+
+  function sortRecordsLatestFirst(list, tableKey) {
+    if (!Array.isArray(list)) return [];
+    return [...list].sort((a, b) => {
+      const diff = getRecordReceivedTimestamp(b, tableKey) - getRecordReceivedTimestamp(a, tableKey);
+      if (diff !== 0) return diff;
+      return getRecordIdTimestamp(b) - getRecordIdTimestamp(a);
+    });
+  }
+
   // 1. MONITORING TABLE
   function renderMainTable(d = null) {
     const tbody = document.getElementById('tableBody'); if(!tbody) return; tbody.innerHTML = '';
@@ -1971,6 +2109,7 @@
     }
     const search = (pagination.monitor && pagination.monitor.search) ? pagination.monitor.search : '';
     if (search) filteredByDate = filteredByDate.filter(i => itemMatchesSearch(i, search));
+    filteredByDate = sortRecordsLatestFirst(filteredByDate, 'monitor');
     
     const cfg = pagination.monitor || { page: 1, pageSize: 20 };
     const totalPages = Math.max(1, Math.ceil(filteredByDate.length / cfg.pageSize));
@@ -2010,6 +2149,7 @@
     }
 
     if(search) filtered = filtered.filter(i => itemMatchesSearch(i, search));
+    filtered = sortRecordsLatestFirst(filtered, stateKey || tid);
     
     const cfg = pagination[stateKey] || { page: 1, pageSize: 20 };
     const totalPages = Math.max(1, Math.ceil(filtered.length / cfg.pageSize));
@@ -2058,7 +2198,8 @@
         tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td>${item.dateReceived || '-'}</td><td class="text-accounting text-end text-danger">${formatAccounting(item.finalPayAmount)}</td><td>${escapeHtml(item.voucherNo || '-')}</td><td>${escapeHtml(item.checkNo || '-')}</td><td>${escapeHtml(item.checkDate || '-')}</td><td class="text-accounting text-end">${checkAmtCell}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.accountingTableBody)}</td><td class="text-center"><div class="d-inline-flex align-items-center gap-1">${accEditBtn}${receiptBtn}</div></td><td class="text-center">${accDecision}</td></tr>`;
       } 
       else if(filter === 'Released') {
-        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td>${item.dateReleased || '-'}</td><td>${item.voucherNo || '-'}</td><td>${item.checkNo || '-'}</td><td>${item.checkDate || '-'}</td><td class="text-accounting text-end">${formatAccounting(item.checkAmount)}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.completedTableBody)}</td></tr>`;
+        let returnBtn = isViewer ? '' : `<button class="btn btn-sm btn-outline-warning btn-table-action text-dark" onclick="openReturnCompletedModal('${item.id}')" title="Send Back to Stage"><i class="fa-solid fa-rotate-left"></i></button>`;
+        tbody.innerHTML += `<tr data-id="${item.id}"><td class="text-center text-muted small font-monospace">${i+1}</td><td><div class="fw-semibold text-dark" style="font-size:0.83rem">${item.name.replace(' | ', ' ')} ${icons}</div><small class="small-info">TIN: ${item.tin || '-'}</small><small class="small-info text-primary">BDAY: ${item.birthDate || '-'}</small></td><td>${item.projectArea || '-'}</td><td>${item.dateReleased || '-'}</td><td>${item.voucherNo || '-'}</td><td>${item.checkNo || '-'}</td><td>${item.checkDate || '-'}</td><td class="text-accounting text-end">${formatAccounting(item.checkAmount)}</td><td style="white-space: normal; word-break: break-word;">${renderUnifiedRemarks(item, TABLE_STAGE_REMARK_KEYS.completedTableBody)}</td><td class="text-center">${returnBtn}</td></tr>`;
       }
     });
     
@@ -2167,6 +2308,7 @@
       list = list.filter(i => (i.projectArea || i.project || '').trim().toUpperCase() === projFilter.toUpperCase());
     }
     if (search) list = list.filter(i => itemMatchesSearch(i, search));
+    list = sortRecordsLatestFirst(list, 'aging');
 
     const cfg = pagination.aging || { page: 1, pageSize: 20 };
     const totalPages = Math.max(1, Math.ceil(list.length / cfg.pageSize));
